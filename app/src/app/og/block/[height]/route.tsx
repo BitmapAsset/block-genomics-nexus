@@ -96,7 +96,10 @@ export async function GET(
   const rl = await enforceRateLimit(request, { bucket: 'og-block-height', limit: 30 });
   if (rl.response) return rl.response;
 
-  const { height: raw } = await params;
+  const { height: rawParam } = await params;
+  // `/og/block/720143.png` is the same card: crawlers, older share links and the
+  // legacy explorer generator ask for the .png name.
+  const raw = rawParam.replace(/\.png$/i, '');
   const height = parseBlockParam(raw);
 
   // 404, not 400: the height is part of the path, so an unparseable one means
