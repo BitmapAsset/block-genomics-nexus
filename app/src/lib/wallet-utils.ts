@@ -330,6 +330,28 @@ export async function signWithWallet(walletType: WalletType, message: string, ad
   throw new Error('Unknown wallet');
 }
 
+/**
+ * Sign `message` with the wallet saved in this browser's session (`bg_wallet`), for
+ * callers that do not know which wallet the owner connected.
+ *
+ * - UniSat, or no saved session: window.unisat.signMessage(message) with no type
+ *   argument, or '' when UniSat is not installed. Callers treat '' as "no signature"
+ *   and must not send it.
+ * - Xverse / Magic Eden: BIP-322 through signWithWallet with the saved (ordinals)
+ *   address, the address the server verifies against.
+ * - Leather / OKX: their signWithWallet path.
+ *
+ * A wallet error (closed window, declined request, missing extension) is thrown.
+ */
+export async function signWithStoredWallet(message: string): Promise<string> {
+  const type = getStoredType();
+  if (type && type !== 'unisat') {
+    return signWithWallet(type, message, getStoredAddress() || undefined);
+  }
+  if (typeof window === 'undefined' || !window.unisat) return '';
+  return window.unisat.signMessage(message);
+}
+
 const STORAGE_KEY = 'bg_wallet';
 
 export interface SavedWalletSession {
