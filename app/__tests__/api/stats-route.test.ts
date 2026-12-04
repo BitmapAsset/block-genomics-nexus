@@ -85,10 +85,11 @@ describe('GET /api/v1/stats', () => {
     expect(res.headers['Cache-Control']).toBe('private, no-store, max-age=0');
   });
 
-  it('does not let a shared cache keep the zero fallback when the read fails', async () => {
+  it('returns 503 with Cache-Control: no-store when the read fails (never 200 with 0/0/0)', async () => {
     mockReadPublicStats.mockRejectedValue(new Error('db down'));
     const res: any = await GET(anonymous);
-    expect(res.body).toEqual({ verifiedAgents: 0, genomesMinted: 0, blocksVerified: 0 });
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: 'Stats temporarily unavailable' });
     expect(res.headers['Cache-Control']).toBe('no-store');
   });
 });
