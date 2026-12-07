@@ -212,3 +212,18 @@ describe('GET /og/block/[height] above the chain tip (QA #9)', () => {
     expect(mockImageResponse).toHaveBeenCalled();
   });
 });
+
+describe('GET /og/block/[height].png', () => {
+  it('serves the same card for the .png name', async () => {
+    mockThumbnail.mockResolvedValue(thumbnail('live'));
+    expect(await cacheControlFor('840000.png')).toBe(LONG);
+    expect(mockImageResponse).toHaveBeenCalled();
+  });
+
+  it('a .png above the tip is still a 404', async () => {
+    const res = (await GET(new Request('http://localhost:3110/og/block/980000.png'), {
+      params: Promise.resolve({ height: '980000.png' }),
+    })) as unknown as Response;
+    expect(res.status).toBe(404);
+  });
+});
