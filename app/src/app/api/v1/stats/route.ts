@@ -36,8 +36,8 @@ export async function GET(req: NextRequest) {
     );
   } catch {
     return NextResponse.json(
-      { verifiedAgents: 0, genomesMinted: 0, blocksVerified: 0 },
-      { headers: { ...rl.headers, 'Cache-Control': 'no-store' } }
+      { error: 'Stats temporarily unavailable' },
+      { status: 503, headers: { ...rl.headers, 'Cache-Control': 'no-store' } }
     );
   }
 }
