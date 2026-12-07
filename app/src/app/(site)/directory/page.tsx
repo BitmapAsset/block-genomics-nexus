@@ -3,6 +3,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import CrownShield, { ShieldTier } from '@/components/CrownShield';
+import { TIER_LABEL, tierCounts, toDirectoryTier } from '@/lib/directory-tiers';
 import BitmapBlocksBg from '@/components/BitmapBlocksBg';
 
 /* ── Types ── */
@@ -23,7 +24,7 @@ interface VerifiedAgent {
 
 
 /* ── Filter Tabs ── */
-type FilterTier = 'all' | 1 | 2 | 3;
+type FilterTier = 'all' | 0 | 1 | 2 | 3;
 
 /* ── Mini DNA Helix (visual flair) ── */
 function MiniHelix({ hash }: { hash: string }) {
@@ -51,7 +52,7 @@ function MiniHelix({ hash }: { hash: string }) {
 
 /* ── Agent Card ── */
 function AgentCard({ agent }: { agent: VerifiedAgent }) {
-  const tierLabel = agent.tier === 0 ? 'Unverified' : agent.tier === 1 ? 'Block Owner' : agent.tier === 2 ? 'Parcel Owner' : 'Delegated';
+  const tierLabel = TIER_LABEL[toDirectoryTier(agent.tier)];
   const tierColor = agent.tier === 0 ? 'text-gray-400' : agent.tier === 1 ? 'text-yellow-400' : agent.tier === 2 ? 'text-cyan-400' : 'text-purple-400';
   const tierBorder = agent.tier === 0 ? 'border-gray-500/20 hover:border-gray-500/40' : agent.tier === 1 ? 'border-yellow-500/20 hover:border-yellow-500/40' : agent.tier === 2 ? 'border-cyan-500/20 hover:border-cyan-500/40' : 'border-purple-500/20 hover:border-purple-500/40';
   const tierGlow = agent.tier === 0 ? 'hover:shadow-gray-500/10' : agent.tier === 1 ? 'hover:shadow-yellow-500/10' : agent.tier === 2 ? 'hover:shadow-cyan-500/10' : 'hover:shadow-purple-500/10';
@@ -147,7 +148,7 @@ export default function DirectoryPage() {
           id: `real-${u.handle}-${i}`,
           handle: u.handle,
           displayName: u.displayName || u.handle,
-          tier: (u.resolvedTier ?? 0) as ShieldTier,
+          tier: toDirectoryTier(u.resolvedTier) as ShieldTier,
           blockHeight: u.anchorBlock || 0,
           parcelIndex: null,
           genomeHash: u.genomeHash || '0x' + '0'.repeat(32),
@@ -208,12 +209,8 @@ export default function DirectoryPage() {
     return agents;
   }, [search, tierFilter, sortBy, onlineOnly, allAgents]);
 
-  const counts = {
-    all: allAgents.length,
-    1: allAgents.filter((a) => a.tier === 1).length,
-    2: allAgents.filter((a) => a.tier === 2).length,
-    3: allAgents.filter((a) => a.tier === 3).length,
-  };
+  // One bucket per agent, so the tier buttons always add up to All.
+  const counts = tierCounts(allAgents);
 
   return (
     <div className="min-h-screen bg-bg-primary relative">
@@ -276,7 +273,7 @@ export default function DirectoryPage() {
         <div className="flex flex-wrap items-center gap-3 mb-6">
           {/* Tier filters */}
           <div className="flex items-center gap-1 bg-bg-secondary/40 rounded-lg p-1 border border-border/30">
-            {([['all', 'All', ''], [1, 'Tier 1', 'text-yellow-400'], [2, 'Tier 2', 'text-cyan-400'], [3, 'Tier 3', 'text-purple-400']] as const).map(
+            {([['all', 'All', ''], [1, 'Tier 1', 'text-yellow-400'], [2, 'Tier 2', 'text-cyan-400'], [3, 'Tier 3', 'text-purple-400'], [0, 'No tier', 'text-gray-400']] as const).map(
               ([val, label, color]) => (
                 <button
                   key={String(val)}
