@@ -15,7 +15,7 @@ import { completeSatTotals, estimatedSquareSize, logTxSize, txSatsToSizes } from
 import Helix from '../dna/Helix';
 import CrownShield, { type ShieldTier } from '../CrownShield';
 import { useGlobalWallet } from '@/context/GlobalWalletContext';
-import { getStoredAddress, getStoredType } from '@/lib/wallet-utils';
+import { getStoredAddress, getStoredType, signWithStoredWallet } from '@/lib/wallet-utils';
 import { parcelCustomizeBindingString, parcelCustomizeBindingLine } from '@/lib/parcel-customize';
 import { signedWorldFetch } from '@/lib/world-signing';
 import { signAction, signedActionFetch } from '@/lib/signed-fetch';
@@ -3392,30 +3392,18 @@ function MediaPreviewLink({ text }: { text: string }) {
    Modals
    ═══════════════════════════════════════════ */
 
-/** Sign with whichever extension the user connected (UniSat when unknown). */
-async function signWithWallet(walletType: string | null | undefined, message: string): Promise<string> {
-  let signature = '';
-  if (walletType === 'unisat' && window.unisat) {
-    signature = await window.unisat.signMessage(message);
-  } else if (walletType === 'xverse' && window.BitcoinProvider) {
-    const resp = await window.BitcoinProvider.signMessage(message, { network: 'Mainnet' });
-    signature = typeof resp === 'string' ? resp : '';
-  } else if (walletType === 'leather' && window.LeatherProvider) {
-    const resp = await window.LeatherProvider.request('signMessage', { message, paymentType: 'p2tr' });
-    signature = resp?.result?.signature || '';
-  } else if (window.unisat) {
-    signature = await window.unisat.signMessage(message);
-  } else {
-    throw new Error('No wallet detected');
-  }
-  if (!signature) throw new Error('No signature received from wallet');
+/** Sign with the wallet the owner connected (UniSat when unknown); never returns an empty signature. */
+async function signWithWallet(message: string): Promise<string> {
+  const signature = await signWithStoredWallet(message);
+  if (!signature) throw new Error(window.unisat ? 'No signature received from wallet' : 'No wallet detected');
   return signature;
 }
 
-/** Sign with the UniSat extension (the wallet these modals have always used). */
-async function unisatSign(message: string): Promise<string> {
-  if (typeof window === 'undefined' || !window.unisat) throw new Error('UniSat wallet not found');
-  return window.unisat.signMessage(message);
+/** Sign with the wallet the owner connected; UniSat owners without the extension get "UniSat wallet not found". */
+async function vpsSign(message: string): Promise<string> {
+  const signature = await signWithStoredWallet(message);
+  if (!signature && (typeof window === 'undefined' || !window.unisat)) throw new Error('UniSat wallet not found');
+  return signature;
 }
 
 function VPSLinkModal({ onClose, blockHeight, parcelIndex }: { onClose: () => void; blockHeight: number; parcelIndex: number }) {
@@ -3444,7 +3432,7 @@ function VPSLinkModal({ onClose, blockHeight, parcelIndex }: { onClose: () => vo
           serverUrl: url,
           connectionType: connType,
         },
-        signMessage: unisatSign,
+        signMessage: vpsSign,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to link VPS');
@@ -3692,8 +3680,8 @@ function AgentLinkModal({ onClose, blockHeight, parcelIndex }: { onClose: () => 
       const chData = await chRes.json().catch(() => null);
       const challenge: string | undefined = chData?.data?.message ?? chData?.message;
       if (!chRes.ok || !challenge) throw new Error(chData?.error || 'Failed to get challenge');
-      const signature = typeof window !== 'undefined' && window.unisat
-        ? await window.unisat.signMessage(challenge) : '';
+      const signature = await signWithStoredWallet(challenge);
+      if (!signature) throw new Error('Wallet returned no signature');
 
       // Map permission keys to AgentPermission enum values
       const permMap: Record<string, string> = {
@@ -4090,7 +4078,6 @@ function DelegationListingModal({ onClose, blockHeight, parcelIndex, owner }: {
     setStatus('publishing');
     try {
       const walletAddress = getStoredAddress();
-      const walletType = getStoredType() || '';
       if (!walletAddress) {
         window.dispatchEvent(new Event('open-wallet-modal'));
         setStatus('idle');
@@ -4113,7 +4100,7 @@ function DelegationListingModal({ onClose, blockHeight, parcelIndex, owner }: {
         signed = await signAction({
           method: 'POST', path: '/api/v1/delegations/listings', action: 'delegation.list', blockHeight,
           purpose: 'delegation', address: walletAddress, body: listingBody,
-          signMessage: (m) => signWithWallet(walletType, m),
+          signMessage: signWithWallet,
         });
       } catch (signErr: unknown) {
         const signMsg = signErr instanceof Error ? signErr.message : '';
@@ -4379,7 +4366,7 @@ function GetAccessModal({ onClose, blockHeight, parcelIndex, owner }: {
           durationDays: selectedDuration,
           txId: `mock-tx-${Date.now()}`,
         },
-        signMessage: (m) => signWithWallet(getStoredType(), m),
+        signMessage: signWithWallet,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Purchase failed');
@@ -5260,16 +5247,7 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
       const message = `${challenge}\n${parcelCustomizeBindingLine(bindingHash, blockHeight, txIndex)}`;
 
       // 3) Sign the composed message with the wallet.
-      let signature = '';
-      const walletType = getStoredType();
-      if (walletType === 'unisat' && window.unisat?.signMessage) {
-        signature = await window.unisat.signMessage(message);
-      } else if (walletType === 'xverse' && window.XverseProviders?.signMessage) {
-        const resp = await window.XverseProviders.signMessage({ message, address: walletAddress });
-        signature = resp?.signature || '';
-      } else if (window.unisat?.signMessage) {
-        signature = await window.unisat.signMessage(message);
-      }
+      const signature = await signWithStoredWallet(message);
 
       // SECURITY: never send a fake signature — signing failure must surface
       if (!signature) {
@@ -5789,12 +5767,7 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
         blockHeight={blockHeight}
         ownerAddress={getStoredAddress()}
         onClose={() => setShowAgentModal(false)}
-        walletSign={async (msg: string) => {
-          if (typeof window !== 'undefined' && (window as unknown as Record<string, unknown>).unisat) {
-            return await ((window as unknown as Record<string, unknown>).unisat as { signMessage: (m: string) => Promise<string> }).signMessage(msg);
-          }
-          return '';
-        }}
+        walletSign={signWithStoredWallet}
       />}
       {showEstateModal && <EstateModal onClose={() => setShowEstateModal(false)} blockHeight={blockHeight} parcels={parcels} onEstateCreated={() => { void loadEstates(); }} />}
       {showLivestreamModal && <LivestreamModal onClose={() => setShowLivestreamModal(false)} blockHeight={blockHeight} parcelIndex={displayParcel?.txIndex ?? 0} isStreaming={isStreaming} onStartStream={handleStartStream} onEndStream={handleEndStream} walletAddress={walletAddress} />}
@@ -5829,12 +5802,7 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
         blockHeight={blockHeight}
         guardianCount={guardianStatus ? 1 : 0}
         walletAddress={walletAddress || ''}
-        walletSign={async (msg: string) => {
-          if (typeof window !== 'undefined' && (window as unknown as Record<string, unknown>).unisat) {
-            return await ((window as unknown as Record<string, unknown>).unisat as { signMessage: (m: string) => Promise<string> }).signMessage(msg);
-          }
-          return '';
-        }}
+        walletSign={signWithStoredWallet}
       />}
       {showDelegationListing && <DelegationListingModal onClose={() => setShowDelegationListing(false)} blockHeight={blockHeight} parcelIndex={displayParcel?.txIndex ?? -1} owner={displayParcelOwner ?? blockOwner} />}
       {showGetAccess && <GetAccessModal onClose={() => setShowGetAccess(false)} blockHeight={blockHeight} parcelIndex={displayParcel?.txIndex ?? -1} owner={displayParcelOwner ?? blockOwner} />}
