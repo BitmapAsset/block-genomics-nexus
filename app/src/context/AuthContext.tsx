@@ -142,12 +142,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!isXverseAvailable()) {
           throw new Error("Xverse wallet not detected.");
         }
-        const result = await window.BitcoinProvider!.connect();
-        const paymentAddr = result.addresses.find(
-          (a) => a.purpose === "payment"
-        );
-        if (!paymentAddr) throw new Error("No payment address found.");
-        address = paymentAddr.address;
+        // The same Xverse connect as the site header: getAddresses, and on a site the
+        // wallet has not approved yet, wallet_connect. A bare BitcoinProvider.connect()
+        // with no request opens a broken wallet window. connectXverse returns the
+        // ordinals address, the address the rest of the app signs and verifies with.
+        const { connectXverse } = await import("@/lib/wallet-utils");
+        address = await connectXverse();
       } else if (type === "leather") {
         if (!isLeatherAvailable()) {
           throw new Error("Leather wallet not detected.");
