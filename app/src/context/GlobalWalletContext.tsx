@@ -15,7 +15,11 @@ import type { BlockProfileHandle } from "@/lib/public-handle";
 import {
   type WalletType,
   detectWallets,
-  connectWalletByType,
+  connectUnisat,
+  connectXverse,
+  connectLeather,
+  connectMagicEden,
+  connectOkx,
   refreshXverseAddress,
   signWithWallet,
   getSavedSession,
@@ -64,11 +68,100 @@ interface GlobalWalletState {
   tierResolution: TierResolution | null;
 }
 
+export const CONNECT_TIMEOUT_MS = 30_000;
+
+const WALLET_DETECT_DELAYS_MS = [100, 300, 750, 1500, 3000] as const;
+
+const WALLET_LABELS: Record<WalletType, string> = {
+  unisat: "Unisat",
+  xverse: "Xverse",
+  leather: "Leather",
+  magiceden: "Magic Eden",
+  okx: "OKX Wallet",
+};
+
+const NOT_DETECTED_MESSAGE: Record<WalletType, string> = {
+  unisat: "Unisat wallet not detected.",
+  xverse: "Xverse wallet not detected.",
+  leather: "Leather wallet not detected.",
+  magiceden: "Magic Eden Wallet not installed",
+  okx: "OKX Wallet not installed",
+};
+
+function getAvailableWallets(): WalletType[] {
+  const detected = detectWallets();
+  return (Object.entries(detected) as [WalletType, boolean][])
+    .filter(([, v]) => v)
+    .map(([k]) => k);
+}
+
+/** Max wait for an extension that injects its provider after page load (auto-reconnect only). */
+export const RECONNECT_DETECT_WAIT_MS = 3_000;
+
+/**
+ * Resolves true as soon as the wallet's provider is present, false after `ms`.
+ * Xverse injects window.BitcoinProvider after page load; failing the saved-session
+ * reconnect at mount would clear a valid session on every reload.
+ */
+function waitForWallet(type: WalletType, ms: number): Promise<boolean> {
+  if (detectWallets()[type]) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const tick = () => {
+      if (detectWallets()[type]) return resolve(true);
+      if (Date.now() - started >= ms) return resolve(false);
+      setTimeout(tick, 100);
+    };
+    setTimeout(tick, 100);
+  });
+}
+
+function sameWalletList(a: WalletType[], b: WalletType[]): boolean {
+  return a.length === b.length && a.every((w, i) => w === b[i]);
+}
+
+function invokeWalletConnector(type: WalletType): Promise<string> {
+  if (type === "unisat") return connectUnisat();
+  if (type === "xverse") return connectXverse();
+  if (type === "leather") return connectLeather();
+  if (type === "magiceden") return connectMagicEden();
+  if (type === "okx") return connectOkx();
+  return Promise.reject(new Error("Unknown wallet type"));
+}
+
+function raceWithTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  message: string,
+  activeTimers: Set<ReturnType<typeof setTimeout>>,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      activeTimers.delete(timer);
+      reject(new Error(message));
+    }, ms);
+    activeTimers.add(timer);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        activeTimers.delete(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        activeTimers.delete(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 interface GlobalWalletContextValue extends GlobalWalletState {
   connect: (type: WalletType) => Promise<void>;
   disconnect: () => void;
   signMessage: (msg: string) => Promise<string>;
   refreshProfile: () => Promise<void>;
+  refreshWallets: () => void;
   clearError: () => void;
   // E2E Encryption
   e2eReady: boolean;
@@ -123,17 +216,33 @@ export function GlobalWalletProvider({ children }: { children: ReactNode }) {
     tierResolution: null,
   });
 
+  const mountedRef = useRef(true);
+  const connectAttemptRef = useRef(0);
+  const activeTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const timers = activeTimersRef.current;
+    return () => {
+      mountedRef.current = false;
+      connectAttemptRef.current += 1;
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+
+  const refreshWallets = useCallback(() => {
+    const available = getAvailableWallets();
+    setState(prev =>
+      sameWalletList(prev.availableWallets, available)
+        ? prev
+        : { ...prev, availableWallets: available },
+    );
+  }, []);
+
   // Detect available wallets + listen for account changes
   useEffect(() => {
-    const check = () => {
-      const detected = detectWallets();
-      const available = (Object.entries(detected) as [WalletType, boolean][])
-        .filter(([, v]) => v)
-        .map(([k]) => k);
-      setState(prev => ({ ...prev, availableWallets: available }));
-    };
-    check();
-    const t = setTimeout(check, 500);
+    let unisatBound = false;
 
     // Listen for Unisat account switching (native event)
     const handleAccountsChanged = async (...args: unknown[]) => {
@@ -145,6 +254,7 @@ export function GlobalWalletProvider({ children }: { children: ReactNode }) {
         return { ...prev, walletAddress: newAddr, profile: null };
       });
       const profile = await fetchProfileByWallet(newAddr);
+      if (!mountedRef.current) return;
       saveSession('unisat', newAddr);
       setState(prev => ({
         ...prev,
@@ -154,8 +264,21 @@ export function GlobalWalletProvider({ children }: { children: ReactNode }) {
       }));
     };
 
-    if (typeof window !== 'undefined' && window.unisat) {
-      try { window.unisat.on('accountsChanged', handleAccountsChanged); } catch {}
+    const check = () => {
+      refreshWallets();
+      if (!unisatBound && typeof window !== 'undefined' && window.unisat) {
+        try {
+          window.unisat.on('accountsChanged', handleAccountsChanged);
+          unisatBound = true;
+        } catch {}
+      }
+    };
+
+    check();
+    const detectTimers = WALLET_DETECT_DELAYS_MS.map((delay) => setTimeout(check, delay));
+    const hasWindow = typeof window !== 'undefined';
+    if (hasWindow) {
+      window.addEventListener('load', check);
     }
 
     // Poll for address changes (Xverse has no account events). Every 5 seconds,
@@ -188,6 +311,7 @@ export function GlobalWalletProvider({ children }: { children: ReactNode }) {
             if (currentAddr && currentAddr !== prev.walletAddress) {
               // Address changed! Update everything
               const profile = await fetchProfileByWallet(currentAddr);
+              if (!mountedRef.current) return;
               saveSession(prev.walletType!, currentAddr);
               setState(p => ({
                 ...p,
@@ -204,19 +328,23 @@ export function GlobalWalletProvider({ children }: { children: ReactNode }) {
     }, 5000);
 
     return () => {
-      clearTimeout(t);
+      detectTimers.forEach((timer) => clearTimeout(timer));
+      if (hasWindow) {
+        window.removeEventListener('load', check);
+      }
       clearInterval(pollInterval);
       if (typeof window !== 'undefined' && window.unisat) {
         try { window.unisat.removeListener('accountsChanged', handleAccountsChanged); } catch {}
       }
     };
-  }, []);
+  }, [refreshWallets]);
 
   // Auto-reconnect from saved session
   useEffect(() => {
     const saved = getSavedSession();
     if (!saved) return;
     let cancelled = false;
+    const attemptId = ++connectAttemptRef.current;
 
     (async () => {
       setState(prev => ({ ...prev, isConnecting: true }));
@@ -231,15 +359,24 @@ export function GlobalWalletProvider({ children }: { children: ReactNode }) {
           if (!window.magicEden?.bitcoin?.isMagicEden) throw new Error('Magic Eden not available');
           address = saved.address;
         } else {
-          address = await connectWalletByType(saved.type);
+          if (!(await waitForWallet(saved.type, RECONNECT_DETECT_WAIT_MS))) {
+            throw new Error(NOT_DETECTED_MESSAGE[saved.type]);
+          }
+          const timeoutMessage = `${WALLET_LABELS[saved.type]} did not respond in time. Check the extension for an open prompt or unlock it, then try again.`;
+          address = await raceWithTimeout(
+            invokeWalletConnector(saved.type),
+            CONNECT_TIMEOUT_MS,
+            timeoutMessage,
+            activeTimersRef.current,
+          );
         }
-        if (cancelled) return;
+        if (cancelled || !mountedRef.current || connectAttemptRef.current !== attemptId) return;
         if (address !== saved.address) {
           // User switched wallets since last session — use the new address
           saveSession(saved.type, address);
         }
         const profile = await fetchProfileByWallet(address);
-        if (cancelled) return;
+        if (cancelled || !mountedRef.current || connectAttemptRef.current !== attemptId) return;
         setState(prev => ({
           ...prev,
           isConnected: true,
@@ -249,7 +386,7 @@ export function GlobalWalletProvider({ children }: { children: ReactNode }) {
           profile,
         }));
       } catch {
-        if (cancelled) return;
+        if (cancelled || !mountedRef.current || connectAttemptRef.current !== attemptId) return;
         // Extension not available — clear session, don't trust stale data
         clearSession();
         setState(prev => ({
@@ -267,15 +404,28 @@ export function GlobalWalletProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const connect = useCallback(async (type: WalletType) => {
+    const attemptId = ++connectAttemptRef.current;
+    refreshWallets();
     // Clear any stale state from previous wallet connection
     setState(prev => ({ ...prev, isConnecting: true, error: null, profile: null }));
     if (keypairRef.current) { wipeKeypair(keypairRef.current); keypairRef.current = null; }
     setE2eReady(false);
     pubKeyCacheRef.current.clear();
     try {
-      const address = await connectWalletByType(type);
+      if (!detectWallets()[type]) {
+        throw new Error(NOT_DETECTED_MESSAGE[type]);
+      }
+      const timeoutMessage = `${WALLET_LABELS[type]} did not respond in time. Check the extension for an open prompt or unlock it, then try again.`;
+      const address = await raceWithTimeout(
+        invokeWalletConnector(type),
+        CONNECT_TIMEOUT_MS,
+        timeoutMessage,
+        activeTimersRef.current,
+      );
+      if (!mountedRef.current || connectAttemptRef.current !== attemptId) return;
       saveSession(type, address);
       const profile = await fetchProfileByWallet(address);
+      if (!mountedRef.current || connectAttemptRef.current !== attemptId) return;
       setState(prev => ({
         ...prev,
         isConnected: true,
@@ -286,13 +436,16 @@ export function GlobalWalletProvider({ children }: { children: ReactNode }) {
         error: null,
       }));
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to connect';
-      setState(prev => ({ ...prev, isConnecting: false, error: message }));
+      if (mountedRef.current && connectAttemptRef.current === attemptId) {
+        const message = err instanceof Error ? err.message : 'Failed to connect';
+        setState(prev => ({ ...prev, isConnecting: false, error: message }));
+      }
       throw err;
     }
-  }, []);
+  }, [refreshWallets]);
 
   const disconnect = useCallback(() => {
+    connectAttemptRef.current += 1;
     clearSession();
     // Wipe E2E keys from memory
     if (keypairRef.current) { wipeKeypair(keypairRef.current); keypairRef.current = null; }
@@ -422,6 +575,7 @@ export function GlobalWalletProvider({ children }: { children: ReactNode }) {
       disconnect,
       signMessage: signMessageFn,
       refreshProfile,
+      refreshWallets,
       clearError,
       e2eReady,
       e2eError,
@@ -431,7 +585,7 @@ export function GlobalWalletProvider({ children }: { children: ReactNode }) {
       tierResolution: state.tierResolution,
       resolveTier: resolveTierFn,
     }),
-    [state, connect, disconnect, signMessageFn, refreshProfile, clearError, e2eReady, e2eError, e2eSetup, e2eEncrypt, e2eDecrypt, resolveTierFn]
+    [state, connect, disconnect, signMessageFn, refreshProfile, refreshWallets, clearError, e2eReady, e2eError, e2eSetup, e2eEncrypt, e2eDecrypt, resolveTierFn]
   );
 
   return (
@@ -439,6 +593,10 @@ export function GlobalWalletProvider({ children }: { children: ReactNode }) {
       {children}
     </GlobalWalletContext.Provider>
   );
+}
+
+export function useOptionalGlobalWallet(): GlobalWalletContextValue | undefined {
+  return useContext(GlobalWalletContext);
 }
 
 export function useGlobalWallet(): GlobalWalletContextValue {
