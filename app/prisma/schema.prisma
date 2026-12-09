@@ -870,3 +870,58 @@ model BlockEvent {
   @@unique([block, seq])
   @@index([block, ts])
 }
+
+// ─── Server-locked parcel doors & signed append-only visitor log (`bg-door/1`) ───
+// Every allow/deny decision runs server-side against live on-chain bitmap
+// ownership. Public GET exposes geometry/label/enabled/locked only — never
+// `allowList`, `revokedPassIds`, `insidePayload`, or `policyOwnerAddress`.
+// RLS enabled and forced on both tables with no anon/authenticated grant;
+// `DoorVisitLog` is append-only via a Postgres trigger refusing UPDATE/DELETE/TRUNCATE.
+model ParcelDoor {
+  id                 String         @id @default(cuid())
+  blockHeight        Int
+  parcelTxIndex      Int
+  label              String         @default("Door")
+  policyOwnerAddress String
+  allowList          String[]       @default([])
+  revokedPassIds     String[]       @default([])
+  insidePayload      String?
+  posX               Float          @default(0)
+  posY               Float          @default(0)
+  posZ               Float          @default(0)
+  rotY               Float          @default(0)
+  widthM             Float          @default(1.2)
+  heightM            Float          @default(2.2)
+  enabled            Boolean        @default(true)
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+  visitLogs          DoorVisitLog[]
+
+  @@index([blockHeight])
+  @@index([blockHeight, parcelTxIndex])
+}
+
+model DoorVisitLog {
+  id               String     @id // ULID (time-sortable)
+  doorId           String
+  blockHeight      Int
+  parcelTxIndex    Int
+  seq              Int
+  visitorAddress   String
+  decision         String // allow | deny
+  authMethod       String // owner | allowlist | owner_pass | denied
+  passId           String?
+  passOwnerAddress String?
+  passSignature    String?
+  knockMessage     String
+  visitorSignature String
+  prevHash         String
+  entryHash        String     @unique
+  serverSig        String?
+  serverKid        String?
+  occurredAt       DateTime   @default(now())
+  door             ParcelDoor @relation(fields: [doorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([doorId, seq])
+  @@index([doorId, occurredAt])
+}

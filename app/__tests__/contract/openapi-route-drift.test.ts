@@ -55,6 +55,14 @@ const UNDOCUMENTED_BY_DESIGN: Record<string, string> = {
   '/api/v1/brain/stats': 'Nexus Brain internals',
   '/api/v1/brain/status': 'Nexus Brain internals',
 
+  // ── Parcel doors (bg-door/1): behind BG_DOOR_ENABLED, off until the migration is
+  //    applied and the flow is proven live. Document them when the flag goes on. ──
+  '/api/v1/blocks/{height}/doors': 'parcel doors, behind BG_DOOR_ENABLED (off); documented when switched on',
+  '/api/v1/blocks/{height}/doors/{doorId}': 'parcel doors, behind BG_DOOR_ENABLED (off); documented when switched on',
+  '/api/v1/blocks/{height}/doors/{doorId}/challenge': 'parcel doors, behind BG_DOOR_ENABLED (off); documented when switched on',
+  '/api/v1/blocks/{height}/doors/{doorId}/log': 'parcel doors owner log, behind BG_DOOR_ENABLED (off); documented when switched on',
+  '/api/v1/blocks/{height}/doors/{doorId}/open': 'parcel doors, behind BG_DOOR_ENABLED (off); documented when switched on',
+
   // ── Cookie-session endpoints for the web client. Agents authenticate with
   //    BIP-322 + bearer tokens instead, so these would mislead them. ──
   '/api/v1/session': 'browser cookie session, not the agent auth path',
