@@ -15,7 +15,19 @@ const steps = [
 ];
 
 function walletLabel(type: WalletType) {
-  return type === "unisat" ? "Unisat" : type === "xverse" ? "Xverse" : "Leather";
+  if (type === "unisat") return "Unisat";
+  if (type === "xverse") return "Xverse";
+  if (type === "leather") return "Leather";
+  if (type === "magiceden") return "Magic Eden";
+  return "OKX Wallet";
+}
+
+function walletIcon(type: WalletType) {
+  if (type === "unisat") return "🟧";
+  if (type === "xverse") return "🟣";
+  if (type === "leather") return "🟫";
+  if (type === "magiceden") return "🟥";
+  return "⬛";
 }
 
 export default function ConnectPage() {
@@ -32,11 +44,13 @@ export default function ConnectPage() {
     updateProfile,
     profile,
     generateGenomeHash,
+    refreshWallets,
     error,
     clearError,
   } = useAuth();
 
   const [step, setStep] = useState(1);
+  const [lastWallet, setLastWallet] = useState<WalletType | null>(null);
   const [bitmapBlocks, setBitmapBlocks] = useState<BitmapBlock[]>([]);
   const [loadingBlocks, setLoadingBlocks] = useState(false);
   const [selectedBlock, setSelectedBlock] = useState<number | null>(null);
@@ -48,6 +62,10 @@ export default function ConnectPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    refreshWallets();
+  }, [refreshWallets]);
+
+  useEffect(() => {
     if (profile && isConnected) {
       router.replace(`/agent/${profile.handle}`);
     }
@@ -56,6 +74,8 @@ export default function ConnectPage() {
   useEffect(() => {
     if (isConnected && step === 1) {
       setStep(2);
+    } else if (!isConnected && step > 1 && step < 6) {
+      setStep(1);
     }
   }, [isConnected, step]);
 
@@ -76,6 +96,8 @@ export default function ConnectPage() {
   }, [walletAddress, selectedBlock]);
 
   const handleWalletConnect = async (type: WalletType) => {
+    if (isConnecting) return;
+    setLastWallet(type);
     await connect(type);
   };
 
@@ -158,6 +180,16 @@ export default function ConnectPage() {
           <span className="text-red-400 text-lg shrink-0">⚠️</span>
           <div className="flex-1">
             <p className="text-sm text-red-300">{error}</p>
+            {lastWallet && !isConnected && (
+              <button
+                type="button"
+                onClick={() => handleWalletConnect(lastWallet)}
+                disabled={isConnecting}
+                className="mt-2 rounded-md border border-red-500/30 bg-red-500/15 px-3 py-1 text-xs font-medium text-red-300 hover:bg-red-500/25 transition-all disabled:opacity-50"
+              >
+                {isConnecting ? "Retrying…" : "Retry"}
+              </button>
+            )}
           </div>
           <button
             onClick={clearError}
@@ -184,11 +216,13 @@ export default function ConnectPage() {
                 className="flex items-center gap-3 rounded-xl border border-border bg-bg-secondary/50 px-5 py-4 text-left hover:border-border-hover hover:bg-bg-tertiary/30 transition-all disabled:opacity-50"
               >
                 <span className="text-2xl">
-                  {wallet === "unisat" ? "🟧" : wallet === "xverse" ? "🟣" : "🟫"}
+                  {walletIcon(wallet)}
                 </span>
                 <div>
                   <p className="font-medium text-text-primary">{walletLabel(wallet)}</p>
-                  <p className="text-xs text-text-secondary">Bitcoin wallet</p>
+                  <p className="text-xs text-text-secondary">
+                    {isConnecting && lastWallet === wallet ? "Connecting…" : "Bitcoin wallet"}
+                  </p>
                 </div>
               </button>
             ))}
