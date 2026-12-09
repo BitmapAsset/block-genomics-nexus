@@ -31,7 +31,7 @@ CREATE TABLE "ParcelDoor" (
     "heightM" DOUBLE PRECISION NOT NULL DEFAULT 2.2,
     "enabled" BOOLEAN NOT NULL DEFAULT true,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "ParcelDoor_pkey" PRIMARY KEY ("id"),
     CONSTRAINT "ParcelDoor_blockHeight_nonneg" CHECK ("blockHeight" >= 0),
