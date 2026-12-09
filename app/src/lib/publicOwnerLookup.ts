@@ -31,6 +31,15 @@ import { getInscriptionOwner } from '@/lib/ownership-sync';
 const TTL_MS = 5 * 60 * 1000;
 
 /**
+ * Shorter lifetime for a cached `null` (no confirmed holder): lets a brief
+ * outage or cut-off warm recover on a later load instead of holding a miss for
+ * 5 minutes. A cached `null` still never reads as a match (the page is never
+ * greener than the API), and during a real outage each retry fails again so
+ * `unavailableSince` stays pinned.
+ */
+const NEGATIVE_TTL_MS = 30 * 1000;
+
+/**
  * Entry ceiling. A crawler walking every claimed block would otherwise grow this
  * map without bound; at the cap the oldest entries are dropped, which costs a
  * re-warm and nothing else.
@@ -64,7 +73,8 @@ export function __publicOwnerLookupStats() {
 function readFresh(inscriptionId: string, now: number): Entry | undefined {
   const hit = cache.get(inscriptionId);
   if (!hit) return undefined;
-  if (now - hit.ts >= TTL_MS) {
+  const ttl = hit.address === null ? NEGATIVE_TTL_MS : TTL_MS;
+  if (now - hit.ts >= ttl) {
     cache.delete(inscriptionId);
     return undefined;
   }
@@ -81,15 +91,30 @@ function store(inscriptionId: string, address: string | null, now: number): void
 }
 
 /**
- * Fill the cache for a later request. Never awaited by the caller and never
- * throws: a failed warm just leaves the entry cold.
+ * Keep the serverless function alive until a background warm lands.
+ * `next/server` is loaded lazily: this module is also reached from server
+ * components and non-request code, where importing it eagerly is not wanted.
+ */
+function keepAlive(work: Promise<unknown>): void {
+  import('next/server')
+    .then(({ after }) => after(() => work.then(() => undefined)))
+    .catch(() => {
+      // Outside a request (tests, scripts): the promise simply runs on.
+    });
+}
+
+/**
+ * Fill the cache for a later request. Never awaited by `lookupOwnerForRender`
+ * (no network call in the render path) and never throws: a failed warm just
+ * leaves the entry cold. Registers the work with `after()` so a serverless
+ * instance is not frozen before the warm lands.
  */
 function scheduleWarm(inscriptionId: string): void {
   if (inFlight.has(inscriptionId)) return;
   if (inFlight.size >= MAX_PENDING_WARMS) return;
 
   inFlight.add(inscriptionId);
-  void (async () => {
+  const work = (async () => {
     try {
       store(inscriptionId, await getInscriptionOwner(inscriptionId, 'display'), Date.now());
     } catch {
@@ -100,6 +125,7 @@ function scheduleWarm(inscriptionId: string): void {
       inFlight.delete(inscriptionId);
     }
   })();
+  keepAlive(work);
 }
 
 export interface PublicOwnerResult {

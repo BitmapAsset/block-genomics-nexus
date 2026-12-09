@@ -82,8 +82,10 @@ import { issueChallenge } from '@/lib/challenges';
 import {
   resolveInscriptionOwner,
   invalidateInscriptionOwner,
+  getOwnerAvailability,
   __resetOwnerObservations,
   DISPLAY_TTL_MS,
+  DISPLAY_NULL_TTL_MS,
 } from '@/lib/onchain/owner-freshness';
 import { POST as registerPOST } from '@/app/api/v1/experiences/route';
 import { GET as ownershipVerifyGET } from '@/app/api/v1/ownership/verify/route';
@@ -249,6 +251,69 @@ describe('owner-freshness tiers', () => {
     invalidateInscriptionOwner('insc-i');
     chainSays('addr-new');
     expect((await resolveInscriptionOwner('insc-i', 'display'))?.address).toBe('addr-new');
+  });
+
+  it('DISPLAY serves a cached null inside 30 s, re-queries after 30 s, and clears unavailableSince on recovery', async () => {
+    const t0 = Date.UTC(2026, 10, 6, 12, 0, 0);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(t0);
+
+    expect(DISPLAY_NULL_TTL_MS).toBe(30 * 1000);
+
+    chainSays(null);
+    expect(await resolveInscriptionOwner('insc-j', 'display')).toBeNull();
+    expect(getOwner).toHaveBeenCalledTimes(1);
+    expect(getOwnerAvailability('insc-j')).toMatchObject({
+      chain: 'unavailable',
+      unavailableSince: new Date(t0).toISOString(),
+    });
+
+    // Inside 30 s: returns the cached null without a new query.
+    clock.mockReturnValue(t0 + DISPLAY_NULL_TTL_MS - 1);
+    chainSays('addr-back');
+    expect(await resolveInscriptionOwner('insc-j', 'display')).toBeNull();
+    expect(getOwner).toHaveBeenCalledTimes(1);
+
+    // Past 30 s: queries again and clears unavailableSince once a holder agrees.
+    clock.mockReturnValue(t0 + DISPLAY_NULL_TTL_MS + 1);
+    expect((await resolveInscriptionOwner('insc-j', 'display'))?.address).toBe('addr-back');
+    expect(getOwner).toHaveBeenCalledTimes(2);
+    expect(getOwnerAvailability('insc-j')).toMatchObject({
+      chain: 'ok',
+      unavailableSince: null,
+      lastVerifiedAt: new Date(t0 + DISPLAY_NULL_TTL_MS + 1).toISOString(),
+    });
+  });
+
+  it('DISPLAY retries after 30 s during a real outage and keeps unavailableSince pinned', async () => {
+    const t0 = Date.UTC(2026, 10, 6, 12, 0, 0);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(t0);
+
+    chainSays(null);
+    expect(await resolveInscriptionOwner('insc-k', 'display')).toBeNull();
+    expect(getOwner).toHaveBeenCalledTimes(1);
+
+    clock.mockReturnValue(t0 + DISPLAY_NULL_TTL_MS + 1);
+    expect(await resolveInscriptionOwner('insc-k', 'display')).toBeNull();
+    expect(getOwner).toHaveBeenCalledTimes(2);
+    expect(getOwnerAvailability('insc-k')).toMatchObject({
+      chain: 'unavailable',
+      unavailableSince: new Date(t0).toISOString(),
+    });
+  });
+
+  it('AUTH is never served from a fresh DISPLAY null cache', async () => {
+    const t0 = Date.UTC(2026, 10, 6, 12, 0, 0);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(t0);
+
+    chainSays(null);
+    expect(await resolveInscriptionOwner('insc-l', 'display')).toBeNull();
+    expect(getOwner).toHaveBeenCalledTimes(1);
+
+    // Still inside DISPLAY_NULL_TTL_MS: AUTH must still query live.
+    clock.mockReturnValue(t0 + 5_000);
+    chainSays('addr-live');
+    expect((await resolveInscriptionOwner('insc-l', 'auth'))?.address).toBe('addr-live');
+    expect(getOwner).toHaveBeenCalledTimes(2);
   });
 });
 

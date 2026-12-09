@@ -83,6 +83,15 @@ export type AgreedOwner = InscriptionOwner & { sources: string[] };
 export const DISPLAY_TTL_MS = 5 * 60 * 1000;
 
 /**
+ * How old a cached `null` (no confirmed holder) observation may be when a
+ * DISPLAY/READ path serves it. Shorter than `DISPLAY_TTL_MS` so a brief
+ * failure clears quickly, while a real outage fails again on retry and keeps
+ * `unavailableSince` pinned. A `null` never reads as a match (the page is
+ * never greener than the API).
+ */
+export const DISPLAY_NULL_TTL_MS = 30 * 1000;
+
+/**
  * Which staleness bound applies.
  *
  * Required at every call site — there is no default, so a new caller cannot
@@ -162,7 +171,9 @@ function recordOutcome(inscriptionId: string, owner: AgreedOwner | null, at: num
  * null means "on-chain truth unavailable", NOT "no owner" — callers must never
  * read it as a match or a transfer trigger.
  *
- * A null result is stored for the DISPLAY tier only. Auth never reads it back,
+ * A null result is stored for the DISPLAY tier only, for `DISPLAY_NULL_TTL_MS`
+ * (each retry during a real outage fails again and leaves `unavailableSince`
+ * pinned, and `null` never reads as a match). Auth never reads it back,
  * which matters more than it first appears: an outage makes ownership
  * INDETERMINATE, and some auth callers fall back to the DB snapshot when it is.
  * Under the old shared memo, one failed lookup pinned every authorization for
@@ -174,8 +185,11 @@ export async function resolveInscriptionOwner(
 ): Promise<AgreedOwner | null> {
   if (freshness === 'display') {
     const cached = observations.get(inscriptionId);
-    if (cached && Date.now() - cached.observedAt < DISPLAY_TTL_MS) {
-      return cached.owner;
+    if (cached) {
+      const ttl = cached.owner === null ? DISPLAY_NULL_TTL_MS : DISPLAY_TTL_MS;
+      if (Date.now() - cached.observedAt < ttl) {
+        return cached.owner;
+      }
     }
   }
 
