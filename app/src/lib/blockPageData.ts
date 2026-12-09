@@ -37,7 +37,7 @@
 
 import prisma from '@/lib/prisma';
 import { lookupOwnerForRender } from '@/lib/publicOwnerLookup';
-import { getOwnerAvailability } from '@/lib/onchain/owner-freshness';
+import { getOwnerAvailability, type QuorumReason } from '@/lib/onchain/owner-freshness';
 import { canonicalDeedFor, CANONICAL_TTL_MS, DEED_RULE_ID, type CanonicalDeed, type DeedVerdict } from '@/lib/onchain/deed';
 import { fetchBlockOgSummary, type BlockOgSummary } from '@/lib/blockOgData';
 import { getBlockMarket, type BlockMarket } from '@/lib/marketplace';
@@ -149,6 +149,12 @@ export interface DeedAvailability {
   chain: 'ok' | 'unavailable' | 'unchecked';
   unavailableSince: string | null;
   lastVerifiedAt: string | null;
+  /** Why the latest quorum check succeeded or failed; absent when unchecked. */
+  quorumReason?: QuorumReason | null;
+  /** Last holder address two distinct hosts agreed on in this process. */
+  lastVerifiedOwner?: string | null;
+  /** Sources from the latest holder check. */
+  sources?: string[];
 }
 
 export interface BlockObjectSummary {
@@ -297,6 +303,9 @@ export function resolveDeedOwnership(
     checkedAt: string | null;
     lastVerifiedAt: string | null;
     unavailableSince: string | null;
+    quorumReason?: QuorumReason | null;
+    lastVerifiedOwner?: string | null;
+    sources?: string[];
   },
 ): BlockOwnership {
   const base = {
@@ -308,24 +317,45 @@ export function resolveDeedOwnership(
     const id = deed.inscriptionId;
     const held = holderFor(id);
     const a = availabilityFor(id);
+    const checkFailed =
+      a.chain === 'unavailable' ||
+      (a.quorumReason !== undefined && a.quorumReason !== null && a.quorumReason !== 'agreed');
     const failedSince =
       held.address !== null &&
-      a.chain === 'unavailable' &&
+      checkFailed &&
       (!held.checkedAt || !a.checkedAt || Date.parse(a.checkedAt) > Date.parse(held.checkedAt));
     const address = failedSince ? null : held.address;
     const pending = held.pending;
+    // If a cached holder is newer than an older failure in availability, the
+    // failure has been superseded by the newer agreement.
+    const supersededFailure = address !== null && checkFailed;
     return {
       ...base,
       onChainOwner: address,
       inSync: address !== null && address === record.ownerAddress,
       indeterminate: address === null,
       checkPending: address === null && pending,
-      availability: { chain: a.chain, unavailableSince: a.unavailableSince, lastVerifiedAt: a.lastVerifiedAt },
+      availability: supersededFailure
+        ? {
+            chain: 'ok',
+            unavailableSince: null,
+            lastVerifiedAt: a.lastVerifiedAt ?? held.checkedAt ?? null,
+            ...(a.lastVerifiedOwner !== undefined ? { lastVerifiedOwner: a.lastVerifiedOwner } : {}),
+            ...(a.sources !== undefined ? { sources: a.sources } : {}),
+          }
+        : {
+            chain: a.chain,
+            unavailableSince: a.unavailableSince,
+            lastVerifiedAt: a.lastVerifiedAt,
+            ...(a.quorumReason !== undefined ? { quorumReason: a.quorumReason } : {}),
+            ...(a.lastVerifiedOwner !== undefined ? { lastVerifiedOwner: a.lastVerifiedOwner } : {}),
+            ...(a.sources !== undefined ? { sources: a.sources } : {}),
+          },
       deed: {
         verdict: 'canonical',
         canonicalId: id,
         checkedAt: address !== null ? held.checkedAt ?? null : null,
-        unreachableSince: address === null && a.chain === 'unavailable' ? a.unavailableSince : null,
+        unreachableSince: address === null && checkFailed ? a.unavailableSince : null,
       },
     };
   }
@@ -456,11 +486,48 @@ export function verifiedOnDeedRule(ownership: BlockOwnership): boolean {
 }
 
 /**
- * The address to present as "holder" — the chain when it answered, otherwise the
- * app's record clearly marked as unverified by the caller reading `indeterminate`.
+ * The live on-chain holder of the deed, or null when the chain did not confirm
+ * one. Never falls back to `registeredOwner` — a database row is not proof of
+ * holding. Callers that want a "last recorded" fallback during an outage must
+ * use `ownerDisplay` or `lastRecordedOwner` and label it clearly.
  */
 export function displayOwner(ownership: BlockOwnership): string | null {
-  return ownership.onChainOwner ?? ownership.registeredOwner;
+  return ownership.onChainOwner;
+}
+
+/**
+ * The app's `registeredOwner` when the chain cannot currently answer, ONLY if
+ * it equals the last two-host on-chain answer (`availability.lastVerifiedOwner`).
+ * Never to be labelled "Held by".
+ */
+export function lastRecordedOwner(ownership: BlockOwnership): string | null {
+  if (ownership.onChainOwner !== null) return null;
+  const last = ownership.availability?.lastVerifiedOwner ?? null;
+  if (!ownership.registeredOwner || !last) return null;
+  return ownership.registeredOwner === last ? ownership.registeredOwner : null;
+}
+
+export type DisplayOwnerView =
+  | { kind: 'holder'; address: string }
+  | { kind: 'last-recorded'; address: string }
+  | { kind: 'unavailable'; address: null };
+
+/**
+ * Display contract for block page and share surfaces:
+ *   - `holder`: live on-chain holder (`onChainOwner`), even when DB differs.
+ *   - `last-recorded`: `registeredOwner` only when it equals the last two-host
+ *     on-chain answer (`lastVerifiedOwner`), never labelled "Held by".
+ *   - `unavailable`: no on-chain holder and no matching last on-chain answer.
+ */
+export function ownerDisplay(ownership: BlockOwnership): DisplayOwnerView {
+  if (ownership.onChainOwner !== null) {
+    return { kind: 'holder', address: ownership.onChainOwner };
+  }
+  const recorded = lastRecordedOwner(ownership);
+  if (recorded !== null) {
+    return { kind: 'last-recorded', address: recorded };
+  }
+  return { kind: 'unavailable', address: null };
 }
 
 type IdentityRow = { walletAddress: string; handle: string | null; displayName: string | null };
@@ -706,20 +773,43 @@ export function describeBlock(data: BlockPageData): string {
     parts.push(formatBytes(data.chain.size));
   }
 
-  const owner = displayOwner(data.ownership);
-  // "Held by" only on a live match between the chain and our record, on the
-  // deed rule (`verifiedOnDeedRule`). Anything
-  // else is our record and is labelled as one: an unverified row once put a
-  // wallet that does not hold the inscription into timelines as "Held by".
-  // Silence, not "Not yet on Block Genomics", when the lookup failed: a share
-  // card that misstates someone's block because our database blinked is worse
-  // than one that omits the line entirely.
-  if (owner && verifiedOnDeedRule(data.ownership)) {
-    parts.push(`Held by ${shortenAddress(owner)}`);
-  } else if (data.ownership.registeredOwner) {
-    parts.push(`Registered to ${shortenAddress(data.ownership.registeredOwner)} (not verified)`);
-  } else if (!owner && !data.degraded) {
-    parts.push('Not yet on Block Genomics');
+  if (!data.degraded) {
+    const liveOwner = displayOwner(data.ownership);
+    const chainUnavailable =
+      data.ownership.availability?.chain === 'unavailable' ||
+      (data.ownership.availability?.quorumReason !== undefined &&
+        data.ownership.availability.quorumReason !== null &&
+        data.ownership.availability.quorumReason !== 'agreed');
+    const canonicalLive =
+      liveOwner !== null &&
+      data.ownership.deed?.verdict === 'canonical' &&
+      !chainUnavailable;
+    const lastRecorded = lastRecordedOwner(data.ownership);
+
+    // "Held by" only on a live match between the chain and our record, on the
+    // deed rule (`verifiedOnDeedRule`). When DB differs from a canonical live
+    // holder, name only the chain holder. When the chain cannot answer, show
+    // `registeredOwner` only as "Last recorded" when it equals the last
+    // two-host on-chain answer; never leak an unverified or stale DB owner.
+    if (canonicalLive && verifiedOnDeedRule(data.ownership)) {
+      parts.push(`Held by ${shortenAddress(liveOwner)}`);
+    } else if (canonicalLive) {
+      parts.push(`Holder on Bitcoin ${shortenAddress(liveOwner)}`);
+    } else if (lastRecorded) {
+      parts.push(`Last recorded ${shortenAddress(lastRecorded)} (not verified)`);
+    } else if (data.claimed || data.ownership.registeredOwner || data.ownership.onChainOwner) {
+      if (data.ownership.deed?.verdict === 'none') {
+        parts.push('No deed on Bitcoin');
+      } else if (data.ownership.deed?.verdict === 'disputed') {
+        parts.push('Deed disputed · under review');
+      } else if (data.ownership.availability?.quorumReason === 'disputed') {
+        parts.push('Holder unavailable · sources disagree');
+      } else {
+        parts.push('Holder unavailable · Bitcoin unreachable');
+      }
+    } else {
+      parts.push('Not yet on Block Genomics');
+    }
   }
 
   if (data.objectCount > 0) {
@@ -739,11 +829,14 @@ export function describeBlock(data: BlockPageData): string {
  * detail and sits in the critical path of a crawler request that will time out.
  */
 export interface BlockCardFacts {
-  /** Owner this app last recorded. Only `verified` lets the card call it the holder. */
+  /**
+   * Live canonical deed holder when confirmed, else `registeredOwner` only when
+   * it equals the last two-host on-chain answer, else null.
+   */
   owner: string | null;
   /**
-   * True only on the page's rule (`verifiedOnDeedRule`), from cached answers:
-   * the canonical deed's cached holder equals `owner`.
+   * True only when `owner` is the live canonical deed holder on Bitcoin.
+   * False when `owner` is a last-recorded fallback or null.
    */
   verified: boolean;
   objectCount: number;
@@ -764,14 +857,20 @@ export async function fetchBlockCardFacts(height: number): Promise<BlockCardFact
 
     // The deed rule, as the page applies it, from cached answers only: a card
     // never starts a resolution (unfurlers hit this in bursts and time out
-    // fast). With no cached canonical deed the card prints the recorded owner
-    // as "LAST RECORDED", never as the holder.
+    // fast). Never leak an unverified or contradicted database owner.
     const deed = await cachedCanonicalDeed(height);
-    const verified = deed
-      ? verifiedOnDeedRule(resolveDeedOwnership(block, deed, lookupOwnerForRender, getOwnerAvailability))
-      : false;
+    if (!deed) return { owner: null, verified: false, objectCount, claimed: true };
 
-    return { owner: block.ownerAddress, verified, objectCount, claimed: true };
+    const ownership = resolveDeedOwnership(block, deed, lookupOwnerForRender, getOwnerAvailability);
+    const shown = ownerDisplay(ownership);
+    if (shown.kind === 'holder') {
+      return { owner: shown.address, verified: true, objectCount, claimed: true };
+    }
+    if (shown.kind === 'last-recorded') {
+      return { owner: shown.address, verified: false, objectCount, claimed: true };
+    }
+
+    return { owner: null, verified: false, objectCount, claimed: true };
   } catch {
     return { owner: null, verified: false, objectCount: 0, claimed: false };
   }

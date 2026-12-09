@@ -81,6 +81,7 @@ import { traceEachProvider } from '@/lib/onchain/sat-tracker';
 import { issueChallenge } from '@/lib/challenges';
 import {
   resolveInscriptionOwner,
+  resolveInscriptionOwnerWithReason,
   invalidateInscriptionOwner,
   getOwnerAvailability,
   __resetOwnerObservations,
@@ -314,6 +315,72 @@ describe('owner-freshness tiers', () => {
     chainSays('addr-live');
     expect((await resolveInscriptionOwner('insc-l', 'auth'))?.address).toBe('addr-live');
     expect(getOwner).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves quorumReason (agreed, one_source, no_source, disputed) and lastVerifiedOwner across outages while keeping null fail-closed', async () => {
+    const t0 = Date.UTC(2026, 10, 6, 12, 0, 0);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(t0);
+
+    // 1. Two distinct hosts agree -> agreed
+    chainSays('addr-agreed');
+    const agreed = await resolveInscriptionOwnerWithReason('insc-q', 'auth');
+    expect(agreed.quorumReason).toBe('agreed');
+    expect(agreed.owner?.address).toBe('addr-agreed');
+    expect(agreed.sources).toEqual(['ord.test', 'esplora:esplora.test']);
+    expect(getOwnerAvailability('insc-q')).toMatchObject({
+      chain: 'ok',
+      quorumReason: 'agreed',
+      lastVerifiedOwner: 'addr-agreed',
+      lastVerifiedAt: new Date(t0).toISOString(),
+      sources: ['ord.test', 'esplora:esplora.test'],
+    });
+
+    // 2. Only one source answers -> one_source, owner is null, lastVerifiedOwner preserved
+    clock.mockReturnValue(t0 + 60_000);
+    getOwner.mockResolvedValue({ address: 'addr-agreed', satpoint: SP, source: 'ord.test' });
+    tracer.mockResolvedValue([]);
+    expect(await resolveInscriptionOwner('insc-q', 'auth')).toBeNull();
+    expect(getOwnerAvailability('insc-q')).toMatchObject({
+      chain: 'unavailable',
+      quorumReason: 'one_source',
+      lastVerifiedOwner: 'addr-agreed',
+      lastVerifiedAt: new Date(t0).toISOString(),
+      unavailableSince: new Date(t0 + 60_000).toISOString(),
+    });
+
+    // 3. No source answers -> no_source, owner is null, lastVerifiedOwner preserved
+    clock.mockReturnValue(t0 + 120_000);
+    chainSays(null);
+    const noSource = await resolveInscriptionOwnerWithReason('insc-q', 'auth');
+    expect(noSource).toEqual({ owner: null, quorumReason: 'no_source', sources: [] });
+    expect(getOwnerAvailability('insc-q')).toMatchObject({
+      chain: 'unavailable',
+      quorumReason: 'no_source',
+      lastVerifiedOwner: 'addr-agreed',
+    });
+
+    // 4. Sources disagree -> disputed, owner is null (fail-closed), lastVerifiedOwner preserved
+    clock.mockReturnValue(t0 + 180_000);
+    getOwner.mockResolvedValue({ address: 'addr-agreed', satpoint: SP, source: 'ord.test' });
+    tracer.mockResolvedValue([
+      { source: 'esplora:esplora.test', host: 'https://esplora.test/api', state: 'ok', address: 'addr-other', satpoint: SP },
+    ]);
+    const disputed = await resolveInscriptionOwnerWithReason('insc-q', 'auth');
+    expect(disputed.owner).toBeNull();
+    expect(disputed.quorumReason).toBe('disputed');
+    expect(getOwnerAvailability('insc-q')).toMatchObject({
+      chain: 'unavailable',
+      quorumReason: 'disputed',
+      lastVerifiedOwner: 'addr-agreed',
+    });
+
+    // 5. Invalidation clears lastVerifiedOwner so a processed transfer never falls back to the seller
+    invalidateInscriptionOwner('insc-q');
+    expect(getOwnerAvailability('insc-q')).toMatchObject({
+      chain: 'unchecked',
+      quorumReason: null,
+      lastVerifiedOwner: null,
+    });
   });
 });
 

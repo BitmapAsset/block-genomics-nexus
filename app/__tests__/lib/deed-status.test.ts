@@ -8,7 +8,7 @@
  * on file, disputed, and the registry behind the chain.
  */
 
-import { deedStatus, formatChainTime, ageOf } from '@/app/(site)/block/[height]/deed-status';
+import { DEED_FRESH_MS, deedStatus, formatChainTime, ageOf } from '@/app/(site)/block/[height]/deed-status';
 import * as pageData from '@/lib/blockPageData';
 import type { BlockOwnership } from '@/lib/blockPageData';
 import type { CanonicalDeed } from '@/lib/onchain/deed';
@@ -49,11 +49,46 @@ function owned(d: CanonicalDeed, h = holder(null), a = avail(), rec: { ownerAddr
 }
 
 describe('green only on the deed rule', () => {
-  it('verified: canonical deed, holder answered, equals the record → green with its age', () => {
-    const at = new Date(NOW - 7 * 60_000).toISOString();
-    const s = deedStatus(owned(deed('canonical'), holder(ALICE, false, at), avail({ chain: 'ok', checkedAt: at })), NOW);
-    expect(s.tone).toBe('verified');
-    expect(s.badge).toBe('Verified on Bitcoin · 7 min ago');
+  it('verified: canonical deed, fresh holder under DEED_FRESH_MS (15 min) with no failure → green with its age', () => {
+    const at4m = new Date(NOW - 4 * 60_000).toISOString();
+    const s4m = deedStatus(owned(deed('canonical'), holder(ALICE, false, at4m), avail({ chain: 'ok', checkedAt: at4m, quorumReason: 'agreed' })), NOW);
+    expect(s4m.tone).toBe('verified');
+    expect(s4m.badge).toBe('Verified on Bitcoin · 4 min ago');
+
+    // Past DISPLAY_TTL_MS (5 min) but still under 15 min with no failure: stays green, not an outage.
+    const at7m = new Date(NOW - 7 * 60_000).toISOString();
+    const s7m = deedStatus(owned(deed('canonical'), holder(ALICE, false, at7m), avail({ chain: 'ok', checkedAt: at7m })), NOW);
+    expect(s7m.tone).toBe('verified');
+    expect(s7m.key).toBe('verified');
+    expect(s7m.badge).toBe('Verified on Bitcoin · 7 min ago');
+  });
+
+  it('stale agreement at or beyond DEED_FRESH_MS (15 min) with no failure drops to neutral "Last verified <age>" (no chain unreachable)', () => {
+    const atBoundary = new Date(NOW - DEED_FRESH_MS).toISOString();
+    const sBoundary = deedStatus(owned(deed('canonical'), holder(ALICE, false, atBoundary), avail({ chain: 'ok', checkedAt: atBoundary, lastVerifiedAt: atBoundary })), NOW);
+    expect(sBoundary.tone).toBe('neutral');
+    expect(sBoundary.key).toBe('stale');
+    expect(sBoundary.badge).toBe('Last verified 15 min ago');
+    expect(sBoundary.badge).not.toContain('chain unreachable');
+
+    const at20m = new Date(NOW - 20 * 60_000).toISOString();
+    const s20m = deedStatus(owned(deed('canonical'), holder(ALICE, false, at20m), avail({ chain: 'ok', checkedAt: at20m })), NOW);
+    expect(s20m.tone).toBe('neutral');
+    expect(s20m.key).toBe('stale');
+    expect(s20m.badge).toBe('Last verified 20 min ago');
+    expect(s20m.badge).not.toContain('chain unreachable');
+  });
+
+  it('a check failure inside DEED_FRESH_MS (unavailableSince set or quorumReason non-agreed) is amber, never green', () => {
+    const at3m = new Date(NOW - 3 * 60_000).toISOString();
+    const failedSince = new Date(NOW - 60_000).toISOString();
+    const s = deedStatus(
+      owned(deed('canonical'), holder(ALICE, false, at3m), avail({ chain: 'unavailable', checkedAt: failedSince, unavailableSince: failedSince, lastVerifiedAt: at3m, quorumReason: 'no_source' })),
+      NOW,
+    );
+    expect(s.tone).toBe('outage');
+    expect(s.key).toBe('unreachable');
+    expect(s.badge).toBe('Last verified 3 min ago · chain unreachable');
   });
 
   it('no green when the verdict is undetermined, even if the stored id’s holder equals the record', () => {
@@ -99,7 +134,8 @@ describe('every other state of PLAN §7', () => {
     expect(s.badge).toBe('Checking…');
     expect(s.tone).toBe('neutral');
     expect(s.detail).not.toContain('is running');
-    expect(s.detail).toContain('Last recorded holder');
+    expect(s.detail).not.toContain('Last recorded holder');
+    expect(s.detail).toContain('Other blocks');
   });
 
   it('checking: the deed rule ran out of the render budget and keeps resolving', () => {
@@ -107,21 +143,83 @@ describe('every other state of PLAN §7', () => {
     expect(deedStatus(owned(d), NOW).badge).toBe('Checking…');
   });
 
-  it('not checked: indexer unreachable, with no time (deed rule failed; its answer time is only the latest retry)', () => {
+  it('unreachable without lastVerifiedAt: "Unverified · Bitcoin unreachable"', () => {
     const s = deedStatus(owned(deed('undetermined', { reason: 'ord answered 403' })), NOW);
-    expect(s.badge).toBe('Not checked · Bitcoin indexer unreachable');
+    expect(s.key).toBe('unreachable');
+    expect(s.badge).toBe('Unverified · Bitcoin unreachable');
     expect(s.tone).toBe('outage');
-    expect(s.detail).toContain('Last recorded holder');
-    expect(s.detail).toContain('could not be checked right now');
+    expect(s.detail).toContain('record unconfirmed');
+    expect(s.detail).not.toContain('Last recorded holder');
   });
 
-  it('not checked: indexer unreachable since HH:MM UTC (holder lookup failed)', () => {
+  it('no_source with lastVerifiedAt: amber "Last verified <age> · chain unreachable"', () => {
     const s = deedStatus(
-      owned(deed('canonical'), holder(null), avail({ chain: 'unavailable', unavailableSince: '2026-11-02T09:05:00.000Z', lastVerifiedAt: '2026-11-01T21:05:00.000Z' })),
+      owned(
+        deed('canonical'),
+        holder(null),
+        avail({
+          chain: 'unavailable',
+          quorumReason: 'no_source',
+          unavailableSince: '2026-11-02T09:05:00.000Z',
+          lastVerifiedAt: '2026-11-01T21:05:00.000Z',
+        }),
+      ),
       NOW,
     );
-    expect(s.badge).toBe('Not checked · Bitcoin indexer unreachable since 09:05 UTC');
+    expect(s.key).toBe('unreachable');
+    expect(s.badge).toBe('Last verified 14 h ago · chain unreachable');
+    expect(s.tone).toBe('outage');
     expect(s.detail).toContain('Last verified 2026-11-01 21:05 UTC');
+    expect(s.detail).toContain('2026-11-02 09:05 UTC');
+  });
+
+  it('one_source with lastVerifiedAt: amber "Last verified <age> · 1 of 2 sources"', () => {
+    const s = deedStatus(
+      owned(
+        deed('canonical'),
+        holder(null),
+        avail({
+          chain: 'unavailable',
+          quorumReason: 'one_source',
+          unavailableSince: new Date(NOW - 5 * 60_000).toISOString(),
+          lastVerifiedAt: new Date(NOW - 12 * 60_000).toISOString(),
+        }),
+      ),
+      NOW,
+    );
+    expect(s.key).toBe('unreachable');
+    expect(s.tone).toBe('outage');
+    expect(s.badge).toBe('Last verified 12 min ago · 1 of 2 sources');
+    expect(s.detail).toBe('Only 1 Bitcoin source answered; writes paused.');
+  });
+
+  it('one_source without lastVerifiedAt: amber "Unverified · Bitcoin unreachable"', () => {
+    const s = deedStatus(
+      owned(deed('canonical'), holder(null), avail({ chain: 'unavailable', quorumReason: 'one_source', lastVerifiedAt: null })),
+      NOW,
+    );
+    expect(s.key).toBe('unreachable');
+    expect(s.tone).toBe('outage');
+    expect(s.badge).toBe('Unverified · Bitcoin unreachable');
+  });
+
+  it('holder quorum disputed: amber "Sources disagree · rechecking" even while pending', () => {
+    const s = deedStatus(
+      owned(
+        deed('canonical'),
+        holder(null, true),
+        avail({
+          chain: 'unavailable',
+          quorumReason: 'disputed',
+          lastVerifiedAt: new Date(NOW - 10 * 60_000).toISOString(),
+        }),
+      ),
+      NOW,
+    );
+    expect(s.key).toBe('holder-disputed');
+    expect(s.tone).toBe('outage');
+    expect(s.badge).toBe('Sources disagree · rechecking');
+    expect(s.detail).toContain('Bitcoin sources do not agree on the holder');
   });
 
   it('not checked: no deed on file', () => {
@@ -134,6 +232,7 @@ describe('every other state of PLAN §7', () => {
     const s = deedStatus(owned(deed('disputed')), NOW);
     expect(s.badge).toBe('Deed disputed · under review');
     expect(s.tone).toBe('outage');
+    expect(s.detail).toContain('Bitcoin sources do not agree');
   });
 
   it('registry behind: canonical holder answered and differs from the record', () => {
@@ -145,8 +244,12 @@ describe('every other state of PLAN §7', () => {
   it('no copy says "live"', () => {
     const all = [
       owned(deed('canonical'), holder(ALICE)),
+      owned(deed('canonical'), holder(ALICE, false, new Date(NOW - 20 * 60_000).toISOString()), avail({ chain: 'ok' })),
       owned(deed('canonical'), holder(BOB)),
       owned(deed('canonical'), holder(null, true)),
+      owned(deed('canonical'), holder(null), avail({ chain: 'unavailable', quorumReason: 'one_source', lastVerifiedAt: new Date(NOW - 60_000).toISOString() })),
+      owned(deed('canonical'), holder(null), avail({ chain: 'unavailable', quorumReason: 'no_source', lastVerifiedAt: new Date(NOW - 60_000).toISOString() })),
+      owned(deed('canonical'), holder(null), avail({ chain: 'unavailable', quorumReason: 'disputed' })),
       owned(deed('undetermined')),
       owned(deed('disputed')),
       owned(deed('none')),
@@ -172,7 +275,7 @@ describe('the chip dates the holder it shows', () => {
     expect(s.tone).not.toBe('verified');
     expect(s.badge).not.toContain('just now');
     expect(s.tone).toBe('outage');
-    expect(s.badge).toBe(`Not checked · Bitcoin indexer unreachable since ${ago(15).slice(11, 16)} UTC`);
+    expect(s.badge).toBe('Last verified 3 min ago · chain unreachable');
   });
 
   it('a cached holder 4 minutes old reads "4 min ago", not "just now"', () => {

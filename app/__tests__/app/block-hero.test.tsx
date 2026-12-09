@@ -138,13 +138,37 @@ describe('hero, server HTML', () => {
     expect(html).not.toContain('Nobody has inscribed');
   });
 
-  it('unreachable: "Deed not checked", with "last verified" only when the server has that time', () => {
+  it('unreachable: "Unverified · Bitcoin unreachable" without lastVerifiedAt, and "Last verified <age> · chain unreachable" with it', () => {
     const without = hero(data({ claimed: true, ownership: unreachable(null) }));
-    expect(without).toMatch(/data-chip="deed"[^>]*>(<span[^>]*><\/span>)?<span[^>]*>Deed not checked<\/span>/);
-    expect(without).not.toContain('last verified');
+    expect(without).toContain('Unverified · Bitcoin unreachable');
+    expect(without).toContain('data-tone="warn"');
+    expect(without).not.toContain('Deed not checked');
+    expect(without).not.toContain('Last verified');
     const withTime = hero(data({ claimed: true, ownership: unreachable(new Date(NOW - 6 * 86_400_000).toISOString()) }));
-    expect(withTime).toContain('Deed not checked · last verified 6 days ago');
+    expect(withTime).toContain('Last verified 6 days ago · chain unreachable');
     expect(withTime).toContain('data-tone="warn"');
+    expect(withTime).not.toContain('Deed not checked');
+  });
+
+  it('one_source and disputed quorum reasons map to their amber chips', () => {
+    const last = new Date(NOW - 12 * 60_000).toISOString();
+    const oneSourceOwnership = {
+      ...unreachable(last),
+      availability: { chain: 'unavailable', unavailableSince: null, lastVerifiedAt: last, quorumReason: 'one_source' },
+      deed: { verdict: 'canonical', canonicalId: 'storedidfortest0i0', checkedAt: null, unreachableSince: null },
+    } as unknown as BlockOwnership;
+    const oneSourceHtml = hero(data({ claimed: true, ownership: oneSourceOwnership }));
+    expect(oneSourceHtml).toContain('Last verified 12 min ago · 1 of 2 sources');
+    expect(oneSourceHtml).toContain('data-tone="warn"');
+
+    const disputedOwnership = {
+      ...unreachable(last),
+      availability: { chain: 'unavailable', unavailableSince: null, lastVerifiedAt: last, quorumReason: 'disputed' },
+      deed: { verdict: 'canonical', canonicalId: 'storedidfortest0i0', checkedAt: null, unreachableSince: null },
+    } as unknown as BlockOwnership;
+    const disputedHtml = hero(data({ claimed: true, ownership: disputedOwnership }));
+    expect(disputedHtml).toContain('Sources disagree · rechecking');
+    expect(disputedHtml).toContain('data-tone="warn"');
   });
 
   it('unclaimed: "Not on Block Genomics"; degraded: "Ownership unavailable"', () => {
@@ -152,9 +176,17 @@ describe('hero, server HTML', () => {
     expect(hero(data({ degraded: true }))).toContain('Ownership unavailable');
   });
 
-  it('the guardian chip: its name and state, or "No guardian yet"', () => {
+  it('the guardian chip: its name and state without duplicating a leading Guardian, or "No guardian yet"', () => {
     expect(hero(data())).toContain('No guardian yet');
-    expect(hero(data(), { name: 'Atlas', label: 'Answers chat', tone: 'ok', key: 'answers-chat' })).toContain('Guardian Atlas · Answers chat');
+    expect(hero(data(), { name: 'Atlas', label: 'Takes messages', tone: 'neutral', key: 'takes-messages' })).toContain(
+      'Guardian Atlas · Takes messages',
+    );
+    const deduped = hero(data(), { name: 'Guardian', label: 'Takes messages', tone: 'neutral', key: 'takes-messages' });
+    expect(deduped).toContain('Guardian · Takes messages');
+    expect(deduped).not.toContain('Guardian Guardian');
+    const dedupedCase = hero(data(), { name: 'guardian 840000', label: 'Takes messages', tone: 'neutral', key: 'takes-messages' });
+    expect(dedupedCase).toContain('guardian 840000 · Takes messages');
+    expect(dedupedCase).not.toContain('Guardian guardian');
   });
 
   it('DeedRecheck is there while a check is pending', () => {

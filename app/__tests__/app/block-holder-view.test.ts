@@ -1,10 +1,10 @@
 /**
- * The holder rule and the "Your deed" holder status line (bg98a2), both pure.
+ * The holder rule and the "Your deed" holder status line (bg98a2 + honest deed), both pure.
  *
- * (a) `isHolderWallet` is exactly the rule bg95's OwnerBar used (typed out
- * below), including the empty-address rows; (b) every row of the holder line,
- * on ownerships built by `resolveDeedOwnership`; (c) "You hold this deed" only
- * on the deed rule; (d) an unclaimed block has no holder.
+ * (a) `isHolderWallet` requires a live `onChainOwner` equal to the connected
+ * wallet (never falls back to `registeredOwner`); (b) every row of the holder
+ * line, on ownerships built by `resolveDeedOwnership`; (c) "You hold this deed"
+ * only on the deed rule; (d) an unclaimed block has no holder.
  */
 
 import { displayOwner, resolveDeedOwnership, verifiedOnDeedRule, type BlockOwnership } from '@/lib/blockPageData';
@@ -18,15 +18,13 @@ const B = 'bc1pholderviewexamplebbbbbbbbbbbbbbbbbbbbbbbbbbb2';
 const STORED = 'storedinscriptionforholderview0i0';
 const RECORD_LINE = 'On record for your wallet · not checked';
 
-/** bg95's OwnerBar rule, as it was in owner-bar.tsx. */
-function ownerBarRule(w: { isConnected: boolean; walletAddress: string | null }, o: { onChainOwner: string | null; registeredOwner: string | null }) {
+/** Live on-chain holder rule: requires connected non-empty wallet equal to live `onChainOwner`. */
+function liveHolderRule(w: { isConnected: boolean; walletAddress: string | null }, o: { onChainOwner: string | null; registeredOwner: string | null }) {
   if (!w.isConnected || !w.walletAddress) return false;
-  const holds = o.onChainOwner === w.walletAddress;
-  const recordedOnly = o.onChainOwner === null && o.registeredOwner === w.walletAddress;
-  return holds || recordedOnly;
+  return o.onChainOwner !== null && o.onChainOwner === w.walletAddress;
 }
 
-describe('isHolderWallet: the OwnerBar rule, row by row', () => {
+describe('isHolderWallet: requires a live on-chain owner, row by row', () => {
   const wallets: (string | null)[] = [null, '', A, B];
   const owners: (string | null)[] = [null, A, B];
   const rows: [boolean, string | null, string | null, string | null][] = [];
@@ -42,7 +40,16 @@ describe('isHolderWallet: the OwnerBar rule, row by row', () => {
   it.each(rows)('connected %s · wallet %p · on chain %p · record %p', (isConnected, walletAddress, onChainOwner, registeredOwner) => {
     const w = { isConnected, walletAddress };
     const o = { onChainOwner, registeredOwner };
-    expect(isHolderWallet(w, o)).toBe(ownerBarRule(w, o));
+    expect(isHolderWallet(w, o)).toBe(liveHolderRule(w, o));
+  });
+
+  it('stale DB owner during an outage never unlocks "Your deed"', () => {
+    expect(isHolderWallet({ isConnected: true, walletAddress: A }, { onChainOwner: null, registeredOwner: A })).toBe(false);
+  });
+
+  it('when DB differs from chain, only the live on-chain owner qualifies', () => {
+    expect(isHolderWallet({ isConnected: true, walletAddress: A }, { onChainOwner: B, registeredOwner: A })).toBe(false);
+    expect(isHolderWallet({ isConnected: true, walletAddress: B }, { onChainOwner: B, registeredOwner: A })).toBe(true);
   });
 
   it('an empty address is never a holder, even against an empty record', () => {
@@ -121,7 +128,21 @@ describe('holderDeedLine: one line per deed key', () => {
     expect(holderDeedLine(o, { key: 'verified', badge: 'x', tone: 'verified', detail: 'x' }, NOW)).toBeNull();
   });
 
+  it('holder-disputed keeps the visitor text', () => {
+    const o = resolveDeedOwnership(
+      { ownerAddress: A, inscriptionId: STORED },
+      deedAt('canonical') as Parameters<typeof resolveDeedOwnership>[1],
+      () => ({ address: null, pending: false }),
+      () => ({ chain: 'unavailable', checkedAt: new Date(NOW).toISOString(), lastVerifiedAt: null, unavailableSince: null, quorumReason: 'disputed' }),
+    );
+    const status = deedStatus(o, NOW);
+    expect(status.key).toBe('holder-disputed');
+    expect(holderDeedLine(o, status, NOW)).toBeNull();
+  });
+
   // holder-view.ts says ageOf's age forms again (browser bundle); each age reads as deed-status's ageOf says it.
+  // Ages past DEED_FRESH_MS (15 min) are no longer marked `verified` by `deedStatus`, so pass a verified status directly
+  // here to pin ageOf parity across the full range, and separately assert stale checks leave `verified`.
   const SEC = 1_000;
   const MIN = 60 * SEC;
   const HOUR = 60 * MIN;
@@ -139,14 +160,20 @@ describe('holderDeedLine: one line per deed key', () => {
     ['5 min in the future', -5 * MIN],
   ];
 
+  const VERIFIED_STATUS = { key: 'verified' as const, badge: 'Verified on Bitcoin', tone: 'verified' as const, detail: '' };
+
   it.each(AGES)('the age %s reads as deed-status says it', (_n, age) => {
     const checkedAt = new Date(NOW - age).toISOString();
     const o = own({ ownerAddress: A, inscriptionId: STORED }, 'canonical', { address: A, pending: false, checkedAt });
-    expect(holderDeedLine(o, deedStatus(o, NOW), NOW)).toBe(`You hold this deed · checked ${ageOf(checkedAt, NOW)}`);
+    expect(holderDeedLine(o, VERIFIED_STATUS, NOW)).toBe(`You hold this deed · checked ${ageOf(checkedAt, NOW)}`);
   });
 
-  it('a long age is said in full (no cap)', () => {
-    const o = own({ ownerAddress: A, inscriptionId: STORED }, 'canonical', { address: A, pending: false, checkedAt: new Date(NOW - 123 * 86_400_000).toISOString() });
-    expect(holderDeedLine(o, deedStatus(o, NOW), NOW)).toBe('You hold this deed · checked 123 days ago');
+  it('a long age is said in full (no cap), while deedStatus treats it as stale', () => {
+    const checkedAt = new Date(NOW - 123 * 86_400_000).toISOString();
+    const o = own({ ownerAddress: A, inscriptionId: STORED }, 'canonical', { address: A, pending: false, checkedAt });
+    expect(holderDeedLine(o, VERIFIED_STATUS, NOW)).toBe('You hold this deed · checked 123 days ago');
+    const status = deedStatus(o, NOW);
+    expect(status).toMatchObject({ key: 'stale', tone: 'neutral', badge: 'Last verified 123 days ago' });
+    expect(holderDeedLine(o, status, NOW)).toBeNull();
   });
 });

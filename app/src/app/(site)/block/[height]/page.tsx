@@ -8,7 +8,6 @@ import {
   fetchBlockPageData,
   creatorLabel,
   describeBlock,
-  displayOwner,
   type BlockPageData,
   type Creator,
 } from '@/lib/blockPageData';
@@ -564,7 +563,8 @@ export default async function BlockPage({ params }: { params: Promise<{ height: 
   ]);
   const now = Date.now();
   // A deed state only for a block on record; an unclaimed one gets its own chip.
-  const status = displayOwner(data.ownership) ? deedStatus(data.ownership, now) : null;
+  const hasOwnerRecord = data.ownership.onChainOwner !== null || data.ownership.registeredOwner !== null;
+  const status = hasOwnerRecord ? deedStatus(data.ownership, now) : null;
   const shown = guardianView.guardian;
   const guardianState = shown
     ? { name: shown.name, ...guardianDisplayState(guardianCardState(shown, now), status?.key ?? null, shown, now) }
@@ -579,8 +579,8 @@ export default async function BlockPage({ params }: { params: Promise<{ height: 
     now: events?.readAt ?? now,
     deedKey: status?.key ?? null,
   };
-  // A holder variant only for a block with a holder; the client gets the two fields the holder rule reads.
-  const claimed = displayOwner(data.ownership) !== null;
+  // A holder variant only for a block with a live on-chain holder; the client gets the two fields the holder rule reads.
+  const claimed = data.ownership.onChainOwner !== null;
   const owner = { onChainOwner: data.ownership.onChainOwner, registeredOwner: data.ownership.registeredOwner };
   const guardianCard =
     claimed && !guardianView.degraded ? (
