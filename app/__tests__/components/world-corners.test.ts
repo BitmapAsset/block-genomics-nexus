@@ -73,7 +73,8 @@ describe('the corners of the world view', () => {
   });
 
   it('full screen leaves with a failed scene', () => {
-    expect(PV).toContain("if (scene === 'none' && document.fullscreenElement) void document.exitFullscreen?.()");
+    // Any state without a running scene (unsupported or a lost WebGL context) leaves full screen.
+    expect(PV).toContain("if (scene !== 'ok' && document.fullscreenElement) void document.exitFullscreen?.()");
   });
 
   it('the panel tab sits under the corner on desktop and bottom right on phones', () => {

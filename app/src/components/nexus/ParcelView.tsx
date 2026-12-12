@@ -23,14 +23,14 @@ import { prepareDmPayload, UNENCRYPTED_DM_CONFIRM } from '@/lib/dm-payload';
 import { streamPlatform } from '@/lib/stream-embed';
 import { useShowcaseBuildings, ShowcaseCityRenderer, isFeaturedBlock } from './ShowcaseCity';
 import { patchParcelShader, type ParcelUniforms } from './parcel-shader';
-import { deviceCanvasDpr, isPhoneClass, readPhoneHints } from './phone-dpr';
+import { deviceCanvasDpr, deviceIsMobileGpu, isPhoneClass, PHONE_CANVAS_DPR, readPhoneHints } from './phone-dpr';
 import WorldHud from './hud/WorldHud';
 import { metresOf, unitsPerSecondFromKmh } from './hud/scale';
 import { createTelemetry, figureEightLength, groundMetresPerPx, jump, resetMotion, resetWalk, stepMotion, type WorldTelemetry } from './hud/telemetry';
 import { controllerIgnoresKey } from './hud/keys';
 import { createLookTracker, isLookDrag, LOOK_DRAG_PX } from './hud/clicks';
 import { worldCaption } from './world/caption';
-import { webgl2Available } from './world/gl-support';
+import { attachContextLossHandler, webgl2Available } from './world/gl-support';
 import SceneBoundary from './world/SceneBoundary';
 import No3dCard from './world/No3dCard';
 import FlatMap from './world/FlatMap';
@@ -4882,6 +4882,9 @@ function EmojiReactionBar({ onReact, phone }: { onReact: (emoji: string) => void
    Main Component
    ═══════════════════════════════════════════ */
 
+const SHOWCASE_MAX_PARCELS = 2000;
+const MAX_CONTEXT_LOSSES = 2;
+
 export default function ParcelView({ blockHeight, onBack, initialPanelHidden = false, initialViewMode = 'flat' }: Props) {
   const { walletAddress, isConnected, profile, signMessage: walletSignMessage, e2eReady, e2eError, e2eSetup, e2eEncrypt, e2eDecrypt } = useGlobalWallet();
   const isVerified = !!(isConnected && walletAddress && profile);
@@ -4910,7 +4913,11 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
   const [reducedMotion] = useState(() => typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true);
   const [phone] = useState(() => typeof window !== 'undefined' && isPhoneClass(readPhoneHints()));
-  const [scene, setScene] = useState<'ok' | 'none'>(() => (webgl2Available(document) ? 'ok' : 'none'));
+  const [mobileGpu] = useState(deviceIsMobileGpu);
+  const [scene, setScene] = useState<'ok' | 'none' | 'lost'>(() => (webgl2Available(document) ? 'ok' : 'none'));
+  const [contextLosses, setContextLosses] = useState(0);
+  const contextCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const detachContextLoss = useRef<(() => void) | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>(initialViewMode);
   const [autoTour, setAutoTour] = useState(!reducedMotion);
   const [tourStarted, setTourStarted] = useState(!reducedMotion);
@@ -4929,6 +4936,11 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
     if (on) setTourStarted(true);
   }, []);
   const onSceneFail = useCallback(() => setScene('none'), []);
+  const onContextLost = useCallback(() => {
+    setContextLosses(n => n + 1);
+    setScene('lost');
+  }, []);
+  const retryScene = useCallback(() => setScene('ok'), []);
   const openFlatMap = useCallback(() => setViewMode('standard'), []);
   const [streetTeleport, setStreetTeleport] = useState<ParcelData | null>(null);
   const [rightTab, setRightTab] = useState<RightTab>('properties');
@@ -5132,7 +5144,21 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
     return () => document.removeEventListener('fullscreenchange', handler);
   }, []);
 
-  useEffect(() => { if (scene === 'none' && document.fullscreenElement) void document.exitFullscreen?.().catch(() => undefined); }, [scene]);
+  useEffect(() => { if (scene !== 'ok' && document.fullscreenElement) void document.exitFullscreen?.().catch(() => undefined); }, [scene]);
+  const canvasActive = viewMode !== 'standard' && scene === 'ok';
+  useLayoutEffect(() => {
+    if (!canvasActive) {
+      contextCanvasRef.current = null;
+      return;
+    }
+    if (!detachContextLoss.current && contextCanvasRef.current) {
+      detachContextLoss.current = attachContextLossHandler(contextCanvasRef.current, onContextLost);
+    }
+    return () => {
+      detachContextLoss.current?.();
+      detachContextLoss.current = null;
+    };
+  }, [canvasActive, onContextLost]);
 
   useEffect(() => {
     if (lastPanel.current === panelSize) return;
@@ -5358,9 +5384,11 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
   
   }, [blockHeight, realBlock, dataSource]);
   const flatMapData: 'loading' | 'real' | 'mock' = dataSource === 'real' && !(realBlock && realBlock.txs.length > 0) ? 'mock' : dataSource;
-  // Showcase city buildings for featured blocks
+  // Showcase city buildings for featured blocks — skip building geometry over the draw gate
   const showcaseInput = useMemo(() =>
-    parcels.map(p => ({ txIndex: p.txIndex, x: p.x, z: p.z, width: p.width, depth: p.depth, bytes: p.bytes, isCoinbase: p.isCoinbase })),
+    parcels.length > SHOWCASE_MAX_PARCELS
+      ? []
+      : parcels.map(p => ({ txIndex: p.txIndex, x: p.x, z: p.z, width: p.width, depth: p.depth, bytes: p.bytes, isCoinbase: p.isCoinbase })),
     [parcels]
   );
   const showcaseBuildings = useShowcaseBuildings(blockHeight, showcaseInput);
@@ -5835,9 +5863,15 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
       )}
 
       {/* No 3D: the card */}
-      {viewMode !== 'standard' && scene === 'none' && (
+      {viewMode !== 'standard' && (scene === 'none' || scene === 'lost') && (
         <div className="bp-dark flex-1 relative flex items-center justify-center bg-bg-primary">
-          <No3dCard phone={phone} blockHeight={blockHeight} onFlatMap={openFlatMap} />
+          <No3dCard
+            phone={phone}
+            blockHeight={blockHeight}
+            onFlatMap={openFlatMap}
+            reason={scene === 'lost' ? 'lost' : 'unsupported'}
+            onRetry={scene === 'lost' && contextLosses < MAX_CONTEXT_LOSSES ? retryScene : undefined}
+          />
         </div>
       )}
 
@@ -5852,15 +5886,18 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
         <SceneBoundary onFail={onSceneFail}>
         <Canvas
           shadows
-          dpr={deviceCanvasDpr()}
+          dpr={mobileGpu ? PHONE_CANVAS_DPR : deviceCanvasDpr()}
           camera={{ position: [15, 12, 15], fov: 50, near: 0.01, far: 2000 }}
-          gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}
+          gl={{ antialias: !mobileGpu, alpha: false, powerPreference: 'high-performance' }}
           onCreated={({ gl }) => {
             gl.setClearColor('#0a0a0f');
             gl.toneMapping = THREE.ACESFilmicToneMapping;
             gl.toneMappingExposure = 1.4;
             gl.shadowMap.type = THREE.PCFSoftShadowMap;
             gl.outputColorSpace = THREE.SRGBColorSpace;
+            contextCanvasRef.current = gl.domElement;
+            detachContextLoss.current?.();
+            detachContextLoss.current = attachContextLossHandler(gl.domElement, onContextLost);
           }}
         >
           {/* Hemisphere light: sky blue + warm ground bounce */}
@@ -5869,7 +5906,7 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
           {/* Main sun light with high-res shadows */}
           <directionalLight
             position={[20, 30, 10]} intensity={2.2} castShadow color="#ffddaa"
-            shadow-mapSize-width={4096} shadow-mapSize-height={4096}
+            shadow-mapSize-width={mobileGpu ? 1024 : 4096} shadow-mapSize-height={mobileGpu ? 1024 : 4096}
             shadow-camera-far={120} shadow-camera-left={-40} shadow-camera-right={40}
             shadow-camera-top={40} shadow-camera-bottom={-40}
             shadow-bias={-0.0003}
@@ -5951,7 +5988,7 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
                 </>
               )}
               {/* Showcase city buildings on featured blocks — skip on very large blocks */}
-              {showcaseBuildings && parcels.length <= 2000 && <ShowcaseCityRenderer buildings={showcaseBuildings} />}
+              {showcaseBuildings && parcels.length <= SHOWCASE_MAX_PARCELS && <ShowcaseCityRenderer buildings={showcaseBuildings} />}
               <WorldObjects
                 blockHeight={blockHeight}
                 selectedObjectId={showWorldBuilder ? selectedWorldObjectId : null}
