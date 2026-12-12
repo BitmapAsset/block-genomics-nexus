@@ -1,7 +1,15 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import Link from "next/link";
+
+/**
+ * This bar is rendered only by (landing)/layout.tsx, i.e. only on "/", so Home is
+ * always the active tab. It is deliberately not read from usePathname(): when
+ * Next regenerates "/" (ISR, the layout's 5-minute revalidate) the server render
+ * sees the pathname "/index", so the regenerated HTML had Home inactive while the
+ * browser at "/" rendered it active with an extra indicator <span> (React #418).
+ */
+const ACTIVE_HREF = "/";
 
 const tabs = [
   {
@@ -47,12 +55,7 @@ const tabs = [
 ];
 
 export default function LandingBottomTabBar() {
-  const pathname = usePathname();
-
-  const isActive = (href: string) => {
-    if (href === "/") return pathname === "/";
-    return pathname.startsWith(href);
-  };
+  const isActive = (href: string) => href === ACTIVE_HREF;
 
   return (
     <nav
