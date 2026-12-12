@@ -561,7 +561,7 @@ describe('parcelMetres (world-scale parity) & parcelSummary', () => {
   it('gives a 1-tx block the full 2,100 m × 2,100 m district', () => {
     const grid = gridFromBlockLayout(layoutBlock([5_000_000_000]), 1);
     expect(parcelMetres(grid, 0)).toEqual({ edgeM: 2100, areaM2: 4_410_000 });
-    expect(parcelSummary(grid, 0, 1)).toBe('Parcel 0 of 1, 2,100 by 2,100 metres');
+    expect(parcelSummary(grid, 0, 1)).toBe('Parcel number 0, 2,100 by 2,100 metres, one of 1');
   });
 
   it('formats parcelSummary in fixed en-US locale', () => {
@@ -582,10 +582,10 @@ describe('parcelMetres (world-scale parity) & parcelSummary', () => {
     const grid = buildParcelGrid(parsed);
 
     expect(parcelMetres(grid, 418)).toEqual({ edgeM: 84, areaM2: 7056 });
-    expect(parcelSummary(grid, 418, 2561)).toBe('Parcel 418 of 2,561, 84 by 84 metres');
-    expect(parcelSummary(grid, 418)).toBe('Parcel 418 of 420, 84 by 84 metres');
-    expect(parcelSummary(grid, 418, Number.NaN)).toBe('Parcel 418 of 420, 84 by 84 metres');
-    expect(parcelSummary(grid, 418, -10)).toBe('Parcel 418 of 420, 84 by 84 metres');
+    expect(parcelSummary(grid, 418, 2561)).toBe('Parcel number 418, 84 by 84 metres, one of 2,561');
+    expect(parcelSummary(grid, 418)).toBe('Parcel number 418, 84 by 84 metres, one of 420');
+    expect(parcelSummary(grid, 418, Number.NaN)).toBe('Parcel number 418, 84 by 84 metres, one of 420');
+    expect(parcelSummary(grid, 418, -10)).toBe('Parcel number 418, 84 by 84 metres, one of 420');
   });
 });
 

@@ -626,7 +626,7 @@ export function parcelMetres(grid: ParcelGrid, index: number): ParcelMetres | nu
 
 /**
  * Screen-reader / telemetry summary string in fixed `en-US` number format, e.g.
- * `"Parcel 418 of 2,561, 84 by 84 metres"`. Returns `""` on an invalid parcel index.
+ * `"Parcel number 418, 84 by 84 metres, one of 2,561"`. Returns `""` on an invalid parcel index.
  */
 export function parcelSummary(
   grid: ParcelGrid,
@@ -641,5 +641,5 @@ export function parcelSummary(
       ? normalizeZero(Math.floor(total))
       : grid.count;
   const edge = formatMetreEdge(m.edgeM);
-  return `Parcel ${EN_US_INT.format(i)} of ${EN_US_INT.format(safeTotal)}, ${edge} by ${edge} metres`;
+  return `Parcel number ${EN_US_INT.format(i)}, ${edge} by ${edge} metres, one of ${EN_US_INT.format(safeTotal)}`;
 }

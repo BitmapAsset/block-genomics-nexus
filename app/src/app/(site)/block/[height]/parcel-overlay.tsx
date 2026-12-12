@@ -11,6 +11,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ART_SIZE_PX,
   COINBASE_INDEX,
@@ -56,6 +57,9 @@ const TAP_MAX_TRAVEL_PX = 8;
 const TAP_MAX_TRAVEL_SQ = TAP_MAX_TRAVEL_PX * TAP_MAX_TRAVEL_PX;
 const TAP_MAX_DURATION_MS = 300;
 const MAX_TILT_DEG = 9;
+const PANEL_TOP_CLEARANCE_PX = 80;
+const PANEL_BOTTOM_PHONE_CLEARANCE_PX = 152;
+const PHONE_BREAKPOINT_PX = 768;
 
 const HOVER_LIFT_TRANSFORM =
   'translate3d(0, -5px, 18px) scale(1.10) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg))';
@@ -85,6 +89,18 @@ const ARROW_TO_DIR: Readonly<Record<string, ParcelDirection>> = {
 function isSaveDataEnabled(): boolean {
   if (typeof navigator === 'undefined') return false;
   return Boolean((navigator as NavigatorWithConnection).connection?.saveData);
+}
+
+function isPanelFullyInView(panel: HTMLElement): boolean {
+  if (typeof window === 'undefined') return true;
+  const viewH = window.innerHeight;
+  if (!Number.isFinite(viewH) || viewH <= 0) return true;
+  const rect = panel.getBoundingClientRect();
+  const hasBottomBar =
+    (Number.isFinite(window.innerWidth) && window.innerWidth < PHONE_BREAKPOINT_PX) ||
+    Boolean(document.querySelector('[data-testid="phone-dock"]'));
+  const bottomClearance = hasBottomBar ? PANEL_BOTTOM_PHONE_CLEARANCE_PX : 0;
+  return rect.top >= PANEL_TOP_CLEARANCE_PX && rect.bottom <= viewH - bottomClearance;
 }
 
 function escapeCssUrl(src: string): string {
@@ -154,6 +170,7 @@ export default function ParcelOverlay({ height, src }: { height: number; src: st
     width: ART_SIZE_PX,
     height: ART_SIZE_PX,
   });
+  const [panelSlot, setPanelSlot] = useState<Element | null>(null);
 
   const reducedMotion = usePrefersReducedMotion();
   const escapedSrc = useMemo(() => escapeCssUrl(src), [src]);
@@ -181,10 +198,16 @@ export default function ParcelOverlay({ height, src }: { height: number; src: st
   const touchRef = useRef<TouchGesture | null>(null);
   const activeTouchesRef = useRef<Set<number>>(new Set());
   const suppressNextClickRef = useRef<boolean>(false);
+  const panelSlotRef = useRef<Element | null>(null);
+  const prevPanelStateRef = useRef<{ pinned: boolean; finder: boolean }>({
+    pinned: false,
+    finder: false,
+  });
 
   gridRef.current = grid;
   pinnedRef.current = pinned;
   reducedMotionRef.current = reducedMotion;
+  panelSlotRef.current = panelSlot;
 
   const cancelIdle = useCallback(() => {
     if (idleIdRef.current !== null && typeof window !== 'undefined' && typeof window.cancelIdleCallback === 'function') {
@@ -373,6 +396,40 @@ export default function ParcelOverlay({ height, src }: { height: number; src: st
     };
   }, [cancelIdle, height, startLoad]);
 
+  // Resolve optional hero panel slot so opening the panel does not grow the hero's first row.
+  const isUnavailable = status === 'unavailable';
+  useEffect(() => {
+    if (isUnavailable) {
+      setPanelSlot(null);
+      return;
+    }
+    const slot =
+      stageRef.current?.closest('section')?.querySelector('[data-parcel-panel-slot]') ?? null;
+    setPanelSlot(slot);
+  }, [isUnavailable]);
+
+  // Bring the panel into view once per open when it is not fully visible; never on Prev/Next or clear.
+  const isPinned = grid !== null && pinned !== null;
+  const isFinderVisible = grid !== null && finderOpen;
+  useEffect(() => {
+    const prev = prevPanelStateRef.current;
+    prevPanelStateRef.current = { pinned: isPinned, finder: isFinderVisible };
+
+    const openedPin = !prev.pinned && isPinned;
+    const openedFinder = !prev.finder && isFinderVisible;
+    if (!openedPin && !openedFinder) return;
+
+    const panel = cardRef.current;
+    if (!panel || typeof panel.scrollIntoView !== 'function') return;
+
+    if (!isPanelFullyInView(panel)) {
+      panel.scrollIntoView({
+        block: 'nearest',
+        behavior: reducedMotionRef.current ? 'auto' : 'smooth',
+      });
+    }
+  }, [isFinderVisible, isPinned]);
+
   // If the user tabbed onto the idle stage before the layout resolved, hand focus to the roving button.
   useEffect(() => {
     if (status === 'ready' && typeof document !== 'undefined' && document.activeElement === stageRef.current) {
@@ -528,6 +585,7 @@ export default function ParcelOverlay({ height, src }: { height: number; src: st
       if (!target || !target.isConnected) return;
       if (stageRef.current?.contains(target)) return;
       if (cardRef.current?.contains(target)) return;
+      if (panelSlotRef.current?.contains(target)) return;
       clearAll();
     };
 
@@ -807,7 +865,7 @@ export default function ParcelOverlay({ height, src }: { height: number; src: st
 
   const coinbasePct = grid ? rectPercent(grid, COINBASE_INDEX) : null;
   const rovingPct = grid ? rectPercent(grid, rovingIndex) : null;
-  const rovingLabel = grid ? parcelSummary(grid, rovingIndex) || `Parcel ${rovingIndex}` : '';
+  const rovingLabel = grid ? parcelSummary(grid, rovingIndex) || `Parcel number ${rovingIndex}` : '';
 
   // At most two lifted tiles: slot 1 = pinned, slot 2 = activeHover (if distinct) or releasing (if distinct & idle).
   const secondaryIndex =
@@ -827,6 +885,22 @@ export default function ParcelOverlay({ height, src }: { height: number; src: st
 
   const resonancePct =
     grid && resonance !== null && !reducedMotion ? rectPercent(grid, resonance.index) : null;
+
+  const panel = grid ? (
+    <ParcelFocusCard
+      grid={grid}
+      height={height}
+      pinned={pinned}
+      finderOpen={finderOpen}
+      reducedMotion={reducedMotion}
+      inSlot={panelSlot !== null}
+      containerRef={cardRef}
+      worldLinkRef={worldLinkRef}
+      onSelect={handleCardSelect}
+      onClose={unpinParcel}
+      onCloseFinder={handleCloseFinder}
+    />
+  ) : null;
 
   return (
     <>
@@ -1036,20 +1110,7 @@ export default function ParcelOverlay({ height, src }: { height: number; src: st
         )}
       </div>
 
-      {grid && (
-        <ParcelFocusCard
-          grid={grid}
-          height={height}
-          pinned={pinned}
-          finderOpen={finderOpen}
-          reducedMotion={reducedMotion}
-          containerRef={cardRef}
-          worldLinkRef={worldLinkRef}
-          onSelect={handleCardSelect}
-          onClose={unpinParcel}
-          onCloseFinder={handleCloseFinder}
-        />
-      )}
+      {panel && (panelSlot ? createPortal(panel, panelSlot) : panel)}
     </>
   );
 }

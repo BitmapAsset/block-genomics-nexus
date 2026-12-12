@@ -13,7 +13,6 @@ import {
 } from 'react';
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight, LayoutGrid, Navigation, X } from 'lucide-react';
-import { secondaryButton } from '@/components/ui/button';
 import {
   COINBASE_INDEX,
   COINBASE_LABEL,
@@ -114,6 +113,7 @@ export interface ParcelFocusCardProps {
   pinned: number | null;
   finderOpen: boolean;
   reducedMotion: boolean;
+  inSlot?: boolean;
   containerRef: RefObject<HTMLDivElement | null>;
   worldLinkRef: RefObject<HTMLAnchorElement | null>;
   onSelect: (index: number) => void;
@@ -124,9 +124,10 @@ export interface ParcelFocusCardProps {
 type FinderSort = 'order' | 'largest';
 
 /**
- * In-flow parcel details card and simple parcel finder rendered directly below
- * the hero artwork (never `position: fixed`, keeping PhoneDock clear).
- * Its secondary world link intentionally omits `data-primary` and `?parcel=`.
+ * In-flow parcel details card and simple parcel finder rendered in Hero's
+ * `[data-parcel-panel-slot]` (or in place below the art outside Hero; never
+ * `position: fixed`, keeping PhoneDock clear). Its secondary world link
+ * intentionally omits `data-primary` and `?parcel=`.
  */
 export default function ParcelFocusCard({
   grid,
@@ -134,6 +135,7 @@ export default function ParcelFocusCard({
   pinned,
   finderOpen,
   reducedMotion,
+  inSlot = false,
   containerRef,
   worldLinkRef,
   onSelect,
@@ -250,22 +252,30 @@ export default function ParcelFocusCard({
   if (pinned === null && !finderOpen) return null;
 
   const metricsLine = pinned !== null ? formatMetricsLine(grid, pinned) : null;
-  const districtLine = `of district ${EN_US_INT.format(height)}`;
+  const contextLine = `one of ${EN_US_INT.format(grid.count)} in district ${EN_US_INT.format(height)}`;
   const cardMotion = reducedMotion ? '' : 'transition-opacity duration-150';
 
   return (
-    <div ref={containerRef} className="mt-3 space-y-3 px-4 md:px-0" data-testid="parcel-panel">
+    <div
+      ref={containerRef}
+      className={`${inSlot ? '' : 'mt-3 '}space-y-3 px-4 md:px-0`}
+      style={{
+        scrollMarginTop: '80px',
+        scrollMarginBottom: 'calc(152px + env(safe-area-inset-bottom))',
+      }}
+      data-testid="parcel-panel"
+    >
       {pinned !== null && (
         <section
           aria-label={`Parcel #${pinned}`}
           data-testid="parcel-focus-card"
-          className={`rounded-[20px] border border-line-2 bg-bg-secondary/95 p-4 md:p-5 ${cardMotion}`}
+          className={`rounded-[20px] border border-line-2 bg-bg-secondary/95 p-3.5 md:p-5 ${cardMotion}`}
         >
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h3
-                  className="text-[18px] font-semibold tracking-[-0.015em] text-text-1 tabular-nums"
+                  className="text-[18px] font-semibold leading-tight tracking-[-0.015em] text-text-1 tabular-nums"
                   data-testid="parcel-focus-title"
                 >
                   {`Parcel #${pinned}`}
@@ -280,10 +290,10 @@ export default function ParcelFocusCard({
                 )}
               </div>
               <p
-                className="mt-1 text-[13px] text-text-2 tabular-nums"
+                className="mt-0.5 text-[13px] text-text-2 tabular-nums"
                 data-testid="parcel-focus-position"
               >
-                {`${EN_US_INT.format(pinned)} of ${EN_US_INT.format(grid.count)}`}
+                {contextLine}
               </p>
             </div>
             <button
@@ -299,26 +309,23 @@ export default function ParcelFocusCard({
 
           {metricsLine && (
             <p
-              className="mt-3 font-mono text-[14px] text-[#38E8FF] tabular-nums"
+              className="mt-2 font-mono text-[13.5px] text-[#38E8FF] tabular-nums md:mt-2.5 md:text-[14px]"
               data-testid="parcel-focus-metres"
             >
               {metricsLine}
             </p>
           )}
-          <p className="mt-1 text-[13.5px] text-text-2 tabular-nums" data-testid="parcel-focus-district">
-            {districtLine}
-          </p>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5 md:mt-4 md:gap-2">
+            <div className="flex items-center gap-1.5 md:gap-2">
               <button
                 type="button"
                 onClick={handlePrev}
                 disabled={pinned <= 0}
                 data-testid="parcel-prev"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full border border-line-2 bg-surface-2 px-3.5 text-[13.5px] font-medium text-text-1 transition-colors duration-150 hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-0.5 rounded-full border border-line-2 bg-surface-2 px-2.5 text-[13px] font-medium text-text-1 transition-colors duration-150 hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none md:gap-1 md:px-3.5 md:text-[13.5px]"
               >
-                <ChevronLeft size={15} strokeWidth={1.75} aria-hidden="true" />
+                <ChevronLeft size={14} strokeWidth={1.75} aria-hidden="true" />
                 Prev
               </button>
               <button
@@ -326,20 +333,20 @@ export default function ParcelFocusCard({
                 onClick={handleNext}
                 disabled={pinned >= grid.count - 1}
                 data-testid="parcel-next"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full border border-line-2 bg-surface-2 px-3.5 text-[13.5px] font-medium text-text-1 transition-colors duration-150 hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-0.5 rounded-full border border-line-2 bg-surface-2 px-2.5 text-[13px] font-medium text-text-1 transition-colors duration-150 hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none md:gap-1 md:px-3.5 md:text-[13.5px]"
               >
                 Next
-                <ChevronRight size={15} strokeWidth={1.75} aria-hidden="true" />
+                <ChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />
               </button>
             </div>
 
             <Link
               ref={worldLinkRef}
               href={`/world/${height}`}
-              className={secondaryButton}
+              className="inline-flex min-h-[44px] items-center justify-center gap-1 whitespace-nowrap rounded-full border border-line-2 bg-surface-3 px-2.5 text-[12.5px] font-medium text-text-1 transition-colors duration-150 hover:bg-white/[0.12] motion-reduce:transition-none md:min-h-[48px] md:gap-2 md:px-5 md:text-[15px]"
               data-testid="parcel-world-link"
             >
-              <Navigation size={16} strokeWidth={1.75} aria-hidden="true" />
+              <Navigation size={14} strokeWidth={1.75} aria-hidden="true" />
               Enter the block in 3D
             </Link>
           </div>

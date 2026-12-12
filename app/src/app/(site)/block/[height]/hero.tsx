@@ -100,6 +100,11 @@ export default function Hero({
           )}
         </BlockArt>
       </div>
+
+      <div
+        data-parcel-panel-slot=""
+        className="empty:hidden min-[840px]:col-start-2 -mx-4 md:mx-auto md:w-full md:max-w-[576px] min-[840px]:mx-0"
+      />
     </section>
   );
 }

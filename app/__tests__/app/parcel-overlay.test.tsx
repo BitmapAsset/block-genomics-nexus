@@ -205,6 +205,11 @@ const originalEnv = process.env.NEXT_PUBLIC_PARCEL_HOVER;
 const originalGetContext = HTMLCanvasElement.prototype.getContext;
 const originalPointerEvent = window.PointerEvent;
 const originalDevicePixelRatio = window.devicePixelRatio;
+const originalInnerHeight = window.innerHeight;
+const originalInnerWidth = window.innerWidth;
+const originalGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+const originalScrollIntoView: typeof HTMLElement.prototype.scrollIntoView | undefined =
+  HTMLElement.prototype.scrollIntoView;
 
 let canvasMock: Canvas2DMock;
 let fetchMock: jest.Mock;
@@ -258,6 +263,13 @@ afterEach(() => {
   }
   window.history.replaceState(null, '', `/block/${HEIGHT}`);
   Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: originalDevicePixelRatio });
+  Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: originalInnerHeight });
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth });
+  if (typeof originalScrollIntoView === 'function') {
+    HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+  } else {
+    delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  }
   globalThis.fetch = originalFetch;
   delete (window as { requestIdleCallback?: unknown }).requestIdleCallback;
   delete (window as { cancelIdleCallback?: unknown }).cancelIdleCallback;
@@ -272,6 +284,64 @@ async function mountReadyOverlay(box?: { left: number; top: number; width: numbe
   fireEvent.pointerEnter(overlay, { pointerType: 'mouse' });
   await screen.findByTestId('parcel-canvas');
   return { ...rendered, overlay };
+}
+
+async function mountReadyHero(box?: { left: number; top: number; width: number; height: number }) {
+  process.env.NEXT_PUBLIC_PARCEL_HOVER = '1';
+  const rendered = render(
+    <Hero data={makeHeroData()} status={null} guardian={null} guardianDegraded={false} now={NOW} />,
+  );
+  const overlay = await screen.findByTestId('parcel-overlay');
+  mockStageBox(overlay, box);
+  fireEvent.pointerEnter(overlay, { pointerType: 'mouse' });
+  await screen.findByTestId('parcel-canvas');
+  return { ...rendered, overlay };
+}
+
+function mockPanelViewport(
+  rect: { top: number; bottom: number; left?: number; width?: number },
+  viewport: { width?: number; height: number },
+): jest.Mock {
+  const scrollIntoViewMock = jest.fn();
+  HTMLElement.prototype.scrollIntoView = scrollIntoViewMock;
+
+  Object.defineProperty(window, 'innerHeight', {
+    configurable: true,
+    writable: true,
+    value: viewport.height,
+  });
+  if (viewport.width !== undefined) {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: viewport.width,
+    });
+  }
+
+  const left = rect.left ?? 0;
+  const width = rect.width ?? (viewport.width ?? window.innerWidth);
+  const height = rect.bottom - rect.top;
+
+  jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this.getAttribute('data-testid') === 'parcel-panel') {
+      return {
+        x: left,
+        y: rect.top,
+        left,
+        top: rect.top,
+        right: left + width,
+        bottom: rect.bottom,
+        width,
+        height,
+        toJSON: () => ({}),
+      };
+    }
+    return originalGetBoundingClientRect.call(this);
+  });
+
+  return scrollIntoViewMock;
 }
 
 describe('BlockArt flag off', () => {
@@ -306,6 +376,27 @@ describe('BlockArt flag off', () => {
     const ssr = renderToStaticMarkup(<BlockArt src={SRC} alt="art" height={HEIGHT} />);
     expect(ssr).not.toContain('parcel-overlay');
     expect(ssr).not.toContain('<canvas');
+  });
+
+  it('flag off: Hero server markup includes an empty [data-parcel-panel-slot] hidden by empty:hidden', () => {
+    const ssr = renderToStaticMarkup(
+      <Hero data={makeHeroData()} status={null} guardian={null} guardianDegraded={false} now={NOW} />,
+    );
+    const slotMatch = ssr.match(/<div[^>]*data-parcel-panel-slot[^>]*><\/div>/);
+    expect(slotMatch).not.toBeNull();
+    expect(slotMatch![0]).toContain('empty:hidden');
+    expect(slotMatch![0]).toContain('min-[840px]:col-start-2');
+    expect(ssr).not.toContain('parcel-overlay');
+    expect(ssr).not.toContain('parcel-panel');
+
+    const { container } = render(
+      <Hero data={makeHeroData()} status={null} guardian={null} guardianDegraded={false} now={NOW} />,
+    );
+    const slot = container.querySelector('[data-parcel-panel-slot]');
+    expect(slot).not.toBeNull();
+    expect(slot!.childNodes).toHaveLength(0);
+    expect(slot!.className).toContain('empty:hidden');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -401,7 +492,7 @@ describe('ParcelOverlay interactions', () => {
     expect(canvasMock.stroke).toHaveBeenCalled();
   });
 
-  it('click pins parcel #1, shows exact metres, district line, Coinbase badge on #0, and secondary world link', async () => {
+  it('click pins parcel #1, shows exact metres, one-line district count, Coinbase badge on #0, and secondary world link', async () => {
     const { overlay } = await mountReadyOverlay();
     const pt1 = clientPointForParcel(1);
 
@@ -410,9 +501,9 @@ describe('ParcelOverlay interactions', () => {
     const card = screen.getByTestId('parcel-focus-card');
     expect(card.className).not.toContain('fixed');
     expect(screen.getByTestId('parcel-focus-title').textContent).toBe('Parcel #1');
-    expect(screen.getByTestId('parcel-focus-position').textContent).toBe('1 of 60');
+    expect(screen.getByTestId('parcel-focus-position').textContent).toBe('one of 60 in district 720,143');
     expect(screen.getByTestId('parcel-focus-metres').textContent).toBe('84 m × 84 m · 7,056 m²');
-    expect(screen.getByTestId('parcel-focus-district').textContent).toBe('of district 720,143');
+    expect(screen.queryByTestId('parcel-focus-district')).toBeNull();
     expect(screen.queryByTestId('parcel-coinbase-badge')).toBeNull();
     expect(screen.getByTestId('parcel-resonance-ring')).toBeTruthy();
 
@@ -425,9 +516,10 @@ describe('ParcelOverlay interactions', () => {
     expect(worldLink.getAttribute('href')).not.toContain('parcel=');
     expect(worldLink.hasAttribute('data-primary')).toBe(false);
 
-    // Prev moves to Coinbase #0 and shows the Coinbase badge.
+    // Prev moves to Coinbase #0 and shows the Coinbase badge without zero-based counting.
     fireEvent.click(screen.getByTestId('parcel-prev'));
     expect(screen.getByTestId('parcel-focus-title').textContent).toBe('Parcel #0');
+    expect(screen.getByTestId('parcel-focus-position').textContent).toBe('one of 60 in district 720,143');
     expect(screen.getByTestId('parcel-coinbase-badge').textContent).toBe('Coinbase');
     expect(screen.getByTestId('parcel-focus-metres').textContent).toBe('210 m × 210 m · 44,100 m²');
     expect((screen.getByTestId('parcel-prev') as HTMLButtonElement).disabled).toBe(true);
@@ -471,7 +563,7 @@ describe('ParcelOverlay interactions', () => {
       jest.advanceTimersByTime(60);
     });
     expect(live.textContent).toBe(parcelSummary(GRID, 1));
-    expect(live.textContent).toBe('Parcel 1 of 60, 84 by 84 metres');
+    expect(live.textContent).toBe('Parcel number 1, 84 by 84 metres, one of 60');
 
     // End, Home, ] and Enter
     fireEvent.keyDown(roving, { key: 'End' });
@@ -566,7 +658,7 @@ describe('ParcelOverlay interactions', () => {
     fireEvent.click(screen.getByTestId('parcel-jump-submit'));
 
     expect(screen.getByTestId('parcel-focus-title').textContent).toBe('Parcel #55');
-    expect(screen.getByTestId('parcel-focus-position').textContent).toBe('55 of 60');
+    expect(screen.getByTestId('parcel-focus-position').textContent).toBe('one of 60 in district 720,143');
     expect(screen.queryByTestId('parcel-finder')).toBeNull();
 
     // Reopen finder and jump via "Coinbase #0".
@@ -574,5 +666,122 @@ describe('ParcelOverlay interactions', () => {
     fireEvent.click(screen.getByTestId('parcel-finder-coinbase'));
     expect(screen.getByTestId('parcel-focus-title').textContent).toBe('Parcel #0');
     expect(screen.getByTestId('parcel-coinbase-badge').textContent).toBe('Coinbase');
+  });
+});
+
+describe('ParcelOverlay hero slot portal & scrollIntoView', () => {
+  it('portals the panel into [data-parcel-panel-slot] when present and renders in place without a slot', async () => {
+    const heroRun = await mountReadyHero();
+    const slot = heroRun.container.querySelector('[data-parcel-panel-slot]')!;
+    const artCell = heroRun.container.querySelector('[data-testid="hero-art"]')!;
+
+    expect(slot.childNodes).toHaveLength(0);
+
+    fireEvent.click(heroRun.overlay, clientPointForParcel(1));
+    const portalledPanel = screen.getByTestId('parcel-panel');
+    expect(slot.contains(portalledPanel)).toBe(true);
+    expect(artCell.contains(portalledPanel)).toBe(false);
+    expect(heroRun.overlay.parentElement!.contains(portalledPanel)).toBe(false);
+
+    // Finder also portals into the slot, never into BlockArt's wrapper.
+    fireEvent.click(screen.getByTestId('parcel-finder-toggle'));
+    expect(slot.contains(screen.getByTestId('parcel-finder'))).toBe(true);
+    expect(artCell.contains(screen.getByTestId('parcel-finder'))).toBe(false);
+
+    // Closing empties the slot again so empty:hidden collapses the row.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('parcel-panel')).toBeNull();
+    expect(slot.childNodes).toHaveLength(0);
+
+    heroRun.unmount();
+
+    // Without a slot (BlockArt rendered standalone), the panel falls back to rendering in place.
+    const standalone = await mountReadyOverlay();
+    fireEvent.click(standalone.overlay, clientPointForParcel(1));
+    const inPlacePanel = screen.getByTestId('parcel-panel');
+    expect(standalone.overlay.parentElement!.contains(inPlacePanel)).toBe(true);
+  });
+
+  it('portalled panel ignores clicks inside the panel while Escape and outside click still clear', async () => {
+    const { container, overlay } = await mountReadyHero();
+    const slot = container.querySelector('[data-parcel-panel-slot]')!;
+
+    fireEvent.click(overlay, clientPointForParcel(1));
+    expect(slot.contains(screen.getByTestId('parcel-panel'))).toBe(true);
+
+    // Clicking inside the portalled panel (card body or Prev/Next) must not clear.
+    fireEvent.click(screen.getByTestId('parcel-focus-card'));
+    expect(screen.getByTestId('parcel-focus-card')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('parcel-next'));
+    expect(screen.getByTestId('parcel-focus-title').textContent).toBe('Parcel #2');
+
+    // Outside click clears the pin and empties the slot.
+    fireEvent.click(screen.getByTestId('hero-identity'));
+    expect(screen.queryByTestId('parcel-focus-card')).toBeNull();
+    expect(slot.childNodes).toHaveLength(0);
+
+    // Escape clears a portalled pin as well.
+    fireEvent.click(overlay, clientPointForParcel(1));
+    expect(screen.getByTestId('parcel-focus-card')).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('parcel-focus-card')).toBeNull();
+    expect(slot.childNodes).toHaveLength(0);
+  });
+
+  it('pin calls scrollIntoView once with block nearest when outside viewport, not on Prev/Next or clear', async () => {
+    const { overlay } = await mountReadyHero();
+    const scrollIntoViewMock = mockPanelViewport(
+      { top: 862, bottom: 1020 },
+      { width: 360, height: 800 },
+    );
+
+    fireEvent.click(overlay, clientPointForParcel(1));
+    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+    expect(scrollIntoViewMock).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' });
+
+    // Prev and Next while already open do not scroll again.
+    fireEvent.click(screen.getByTestId('parcel-next'));
+    expect(screen.getByTestId('parcel-focus-title').textContent).toBe('Parcel #2');
+    fireEvent.click(screen.getByTestId('parcel-prev'));
+    expect(screen.getByTestId('parcel-focus-title').textContent).toBe('Parcel #1');
+    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+
+    // Clearing the pin does not scroll.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('parcel-focus-card')).toBeNull();
+    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not call scrollIntoView when the panel is already fully inside the viewport', async () => {
+    const { overlay } = await mountReadyHero();
+    const scrollIntoViewMock = mockPanelViewport(
+      { top: 200, bottom: 360 },
+      { width: 360, height: 800 },
+    );
+
+    fireEvent.click(overlay, clientPointForParcel(1));
+    expect(screen.getByTestId('parcel-focus-card')).toBeTruthy();
+    expect(scrollIntoViewMock).not.toHaveBeenCalled();
+  });
+
+  it('uses behavior auto for scrollIntoView under reduced motion and scrolls when finder opens off-screen', async () => {
+    setReducedMotion(true);
+    const { overlay } = await mountReadyHero();
+    const scrollIntoViewMock = mockPanelViewport(
+      { top: 862, bottom: 1020 },
+      { width: 360, height: 800 },
+    );
+
+    fireEvent.click(overlay, clientPointForParcel(1));
+    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+    expect(scrollIntoViewMock).toHaveBeenCalledWith({ block: 'nearest', behavior: 'auto' });
+
+    // Close, then open finder off-screen: scrolls once with behavior 'auto'.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(screen.getByTestId('parcel-finder-toggle'));
+    expect(screen.getByTestId('parcel-finder')).toBeTruthy();
+    expect(scrollIntoViewMock).toHaveBeenCalledTimes(2);
+    expect(scrollIntoViewMock).toHaveBeenLastCalledWith({ block: 'nearest', behavior: 'auto' });
   });
 });

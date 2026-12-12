@@ -249,6 +249,24 @@ describe('hero, server HTML', () => {
     expect(textColIdx).toBeGreaterThan(loadingHeroStart);
     expect(artBoxIdx).toBeGreaterThan(textColIdx);
   });
+
+  it('has exactly one empty [data-parcel-panel-slot] after the art cell', () => {
+    const html = hero(data());
+    expect(html.match(/data-parcel-panel-slot/g)).toHaveLength(1);
+    const artIdx = html.indexOf('data-testid="hero-art"');
+    const slotIdx = html.indexOf('data-parcel-panel-slot');
+    expect(artIdx).toBeGreaterThan(-1);
+    expect(slotIdx).toBeGreaterThan(artIdx);
+
+    const { container } = render(<Hero data={data()} status={null} guardian={null} guardianDegraded={false} now={NOW} />);
+    const slots = container.querySelectorAll('[data-parcel-panel-slot]');
+    expect(slots).toHaveLength(1);
+    const art = container.querySelector('[data-testid="hero-art"]');
+    expect(art).not.toBeNull();
+    expect(art!.compareDocumentPosition(slots[0]) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(slots[0].childNodes).toHaveLength(0);
+    expect(slots[0].className).toContain('empty:hidden');
+  });
 });
 
 describe('the art, in the browser', () => {
