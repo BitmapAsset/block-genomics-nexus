@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import HandleChecker from "@/components/auth/HandleChecker";
 import { useAuth, type WalletType, type BitmapBlock } from "@/context/AuthContext";
+import { isMobileBrowser, xverseBrowserLink } from "@/lib/mobile-wallet-links";
 
 const steps = [
   { key: 1, label: "Connect" },
@@ -60,10 +61,19 @@ export default function ConnectPage() {
   const [handleValid, setHandleValid] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mobileXverseHref, setMobileXverseHref] = useState<string | null>(null);
 
   useEffect(() => {
     refreshWallets();
   }, [refreshWallets]);
+
+  useEffect(() => {
+    if (isMobileBrowser(navigator.userAgent)) {
+      setMobileXverseHref(xverseBrowserLink(window.location.href));
+    } else {
+      setMobileXverseHref(null);
+    }
+  }, []);
 
   useEffect(() => {
     if (profile && isConnected) {
@@ -228,35 +238,56 @@ export default function ConnectPage() {
             ))}
           </div>
           {availableWallets.length === 0 && (
-            <div className="mt-6 text-sm text-text-secondary">
-              Install a wallet to continue: {" "}
-              <a
-                href="https://unisat.io"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-accent-cyan underline hover:decoration-2"
-              >
-                Unisat
-              </a>{" "}
-              ·{" "}
-              <a
-                href="https://www.xverse.app"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-accent-purple underline hover:decoration-2"
-              >
-                Xverse
-              </a>{" "}
-              ·{" "}
-              <a
-                href="https://leather.io"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-amber-300 underline hover:decoration-2"
-              >
-                Leather
-              </a>
-            </div>
+            <>
+              {mobileXverseHref && (
+                <div className="mt-6 rounded-xl border border-accent-cyan/30 bg-bg-secondary/60 p-5 text-center max-w-md mx-auto">
+                  <h3 className="text-base font-semibold text-text-primary">
+                    On a phone, open this page in your wallet app
+                  </h3>
+                  <p className="mt-1.5 text-sm text-text-secondary">
+                    Wallets on phones work inside the wallet&apos;s own browser.
+                  </p>
+                  <a
+                    href={mobileXverseHref}
+                    className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-lg bg-accent-cyan px-5 py-2.5 text-sm font-semibold text-bg-primary hover:bg-accent-cyan/90 transition-colors"
+                  >
+                    Open in Xverse
+                  </a>
+                  <p className="mt-3 text-xs text-text-secondary">
+                    Using UniSat or OKX? Open the wallet app, go to its browser tab and enter blockgenomics.io/connect.
+                  </p>
+                </div>
+              )}
+              <div className="mt-6 text-sm text-text-secondary">
+                Install a wallet to continue: {" "}
+                <a
+                  href="https://unisat.io"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-accent-cyan underline hover:decoration-2"
+                >
+                  Unisat
+                </a>{" "}
+                ·{" "}
+                <a
+                  href="https://www.xverse.app"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-accent-purple underline hover:decoration-2"
+                >
+                  Xverse
+                </a>{" "}
+                ·{" "}
+                <a
+                  href="https://leather.io"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-amber-300 underline hover:decoration-2"
+                >
+                  Leather
+                </a>
+              </div>
+            </>
           )}
         </div>
       )}

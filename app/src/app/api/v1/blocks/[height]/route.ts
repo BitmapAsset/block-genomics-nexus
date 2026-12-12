@@ -4,6 +4,7 @@ import { success, error } from '@/lib/api-helpers';
 import { sandboxGate } from '@/lib/sandbox-keys';
 import { enforceRateLimit } from '@/lib/api-rate-limit';
 import { INVALID_BLOCK_HEIGHT_MESSAGE, parseBlockHeight } from '@/lib/block-height';
+import { resolveBlockOwnerIdentity } from '@/lib/block-owner-identity';
 import { getBlockHashAtHeight } from '@/lib/onchain/esplora';
 
 /**
@@ -53,11 +54,15 @@ export async function GET(
     // A block hash is immutable, so the first read that needs it can fetch it
     // and the row is correct from then on. Best-effort: if no indexer answers we
     // still return the block, with the field honestly empty.
-    const hash = block.hash ?? (await backfillBlockHash(h));
+    const [hash, owner] = await Promise.all([
+      block.hash ?? backfillBlockHash(h),
+      block.owner ? resolveBlockOwnerIdentity(h, block.owner) : block.owner,
+    ]);
 
     return success(
       {
         ...block,
+        owner,
         hash,
         parcelCount: block._count.parcels,
         _count: undefined,
