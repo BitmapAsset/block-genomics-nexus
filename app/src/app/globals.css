@@ -646,3 +646,42 @@ body:has([data-world-view]) [data-install-card] {
 @media (prefers-reduced-motion: reduce) {
   .genome-rung, .genome-rung.genome-rung-in, .genome-panel-in { animation: none; }
 }
+
+/* ── Interactive parcel overlay (/block/<height>, behind flag) ──
+   Transform and opacity only; disabled under prefers-reduced-motion. */
+@keyframes parcelLiftIn {
+  from {
+    opacity: 0.9;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, -5px, 18px) scale(1.1) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  }
+}
+@keyframes parcelPinIn {
+  from {
+    opacity: 0.92;
+    transform: translate3d(0, -3px, 10px) scale(1.04);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, -8px, 28px) scale(1.16) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  }
+}
+@keyframes parcelResonance {
+  from {
+    opacity: 0.92;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+}
+.parcel-lift-in { animation: parcelLiftIn 140ms cubic-bezier(0.22, 1, 0.36, 1); }
+.parcel-pin-in { animation: parcelPinIn 200ms cubic-bezier(0.16, 1, 0.3, 1); }
+.parcel-resonance { animation: parcelResonance 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .parcel-lift-in, .parcel-pin-in, .parcel-resonance { animation: none; }
+}
