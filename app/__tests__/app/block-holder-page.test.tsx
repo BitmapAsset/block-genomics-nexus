@@ -147,7 +147,8 @@ const HOLDER_STRINGS = ['Your guardian', 'Your deed', 'Your address', 'Manage', 
 beforeEach(() => {
   jest.spyOn(Date, 'now').mockReturnValue(NOW);
   as(null);
-  mockFetchBlockPageData.mockReset().mockResolvedValue(pageData(recordOwnership));
+  // The holder layer requires a live onChainOwner matching the connected wallet.
+  mockFetchBlockPageData.mockReset().mockResolvedValue(pageData(verifiedOwnership));
   mockFetchBlockGuardian.mockReset().mockResolvedValue({ guardian: null, handle: null, degraded: false });
 });
 
@@ -235,11 +236,10 @@ describe('Your deed and Build', () => {
     expect(caption(d)).toBe('Your deed');
     expect(d.textContent).toContain('Your address');
     expect(d.textContent).not.toContain('Held by');
-    expect(d.querySelector('[data-testid="deed-status-line"]')?.textContent).toBe('On record for your wallet · not checked');
+    expect(d.querySelector('[data-testid="deed-status-line"]')?.textContent).toBe('You hold this deed · checked 4 min ago');
     expect(d.textContent).toContain('Transfers and listings are Bitcoin transactions. You prepare them in the world view, apart from your guardian.');
-    // The outage callout keeps the visitor's words.
-    expect(d.querySelector('[data-testid="deed-outage"]')).not.toBeNull();
-    expect(d.querySelector('[data-tone="ok"]')).toBeNull();
+    expect(d.querySelector('[data-testid="deed-outage"]')).toBeNull();
+    expect(d.querySelector('[data-tone="ok"]')).not.toBeNull();
     const b = card(container, 'build-card');
     const builder = screen.getByRole('link', { name: 'Open the builder' });
     expect(b.contains(builder)).toBe(true);
@@ -356,10 +356,19 @@ describe('the swap', () => {
  */
 describe('q8 replacements (OwnerBar retired)', () => {
   it('q8.1 the record text → the "Your deed" holder line', async () => {
+    // A DB record alone (no live on-chain owner) must not unlock "Your deed" or claim ownership.
+    mockFetchBlockPageData.mockResolvedValue(pageData(recordOwnership));
     as(HOLDER);
     const { container } = render(await page());
+    const d = card(container, 'deed-card');
+    expect(caption(d)).toBe('Deed');
     expect(container.textContent).not.toContain('Block Genomics has this bitmap on record for your wallet.');
-    expect(card(container, 'deed-card').querySelector('[data-testid="deed-status-line"]')?.textContent).toBe('On record for your wallet · not checked');
+    expect(container.textContent).not.toContain('On record for your wallet');
+    expect(d.textContent).toContain('Holder unavailable · Bitcoin unreachable');
+    expect(d.querySelector('[data-testid="deed-status-line"]')?.textContent).toBe('Bitcoin indexer unreachable');
+    expect(d.querySelector('[data-testid="deed-outage"]')).not.toBeNull();
+    expect(d.querySelector('[data-tone="ok"]')).toBeNull();
+    for (const s of HOLDER_STRINGS) expect(container.textContent).not.toContain(s);
   });
 
   it('q8.2 "Manage in My Bitmaps" (secondary) → "Manage <name>" on Your guardian, not orange, bg-surface-3', async () => {

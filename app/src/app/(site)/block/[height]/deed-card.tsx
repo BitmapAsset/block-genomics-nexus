@@ -1,11 +1,11 @@
 import { ArrowUpRight, CloudOff, ShieldCheck } from 'lucide-react';
-import { displayOwner, shortenAddress, type BlockPageData } from '@/lib/blockPageData';
+import { ownerDisplay, shortenAddress, type BlockPageData } from '@/lib/blockPageData';
 import { formatBytes } from '@/lib/genome-utils';
 import Card from '@/components/ui/card';
 import Chip from '@/components/ui/chip';
 import Callout from '@/components/ui/callout';
 import CopyButton from './copy-button';
-import type { DeedStatus } from './deed-status';
+import { formatChainClock, isFreshAgreement, type DeedStatus } from './deed-status';
 import { parcelsText } from './hero-chips';
 import { holderDeedLine } from './holder-view';
 
@@ -15,10 +15,9 @@ import { holderDeedLine } from './holder-view';
  * Three states kept distinct on purpose: verified against the chain, on record
  * but not verifiable right now, and not registered on Block Genomics. The last
  * one says nothing about who holds the `.bitmap` on Bitcoin: this registry is
- * not the chain. The outage callout appears only when Bitcoin cannot be
- * checked (`unreachable`), never for a disputed deed, and its date only when
- * this server has a last verified time. In the outage the chip already says
- * "Not checked", so the line under it gives only the reason.
+ * not the chain. During an outage, `registeredOwner` is never shown as "Held by"
+ * and appears only as "Last recorded" when it equals the last two-host on-chain
+ * answer; otherwise the card shows "Holder unavailable · Bitcoin unreachable".
  *
  * `holder` (bg98a2) is the connected holder's variant of a claimed block:
  * "Your deed", "Your address", the holder status line of `holderDeedLine`
@@ -57,9 +56,8 @@ export default function DeedCard({
   now?: number;
 }) {
   const { ownership, height } = data;
-  const owner = displayOwner(ownership);
 
-  if (!owner || !status) {
+  if (!status) {
     return (
       <Card caption="Deed" icon={icon} testId="deed-card">
         <p className="mt-3 font-mono text-[16px] text-text-1">{height}.bitmap</p>
@@ -73,17 +71,54 @@ export default function DeedCard({
     );
   }
 
+  const shownOwner = ownerDisplay(ownership);
   const outage = status.key === 'unreachable';
+  const holderDisputed = status.key === 'holder-disputed';
   const holderLine = holder ? holderDeedLine(ownership, status, now) : null;
-  const lastVerifiedAt = ownership.availability?.lastVerifiedAt ?? null;
-  const verifiedGreen = status.key === 'verified' && ownership.inSync === true;
+  const since = ownership.deed?.unreachableSince ?? ownership.availability?.unavailableSince ?? null;
+  const lastVerifiedAt =
+    ownership.availability?.lastVerifiedAt ??
+    (ownership.inSync && ownership.deed?.verdict === 'canonical' ? ownership.deed?.checkedAt ?? null : null);
+  const verifiedGreen = status.key === 'verified' && isFreshAgreement(ownership, now);
+
+  // Only show a live on-chain address as "Held by"; during outages or stale
+  // checks, only show `registeredOwner` as "Last recorded" when it equals the
+  // last two-host on-chain answer (`lastVerifiedOwner`).
+  const isLiveHolder =
+    shownOwner.kind === 'holder' && (verifiedGreen || status.key === 'registry-behind');
+  const lastRecorded = isLiveHolder
+    ? null
+    : shownOwner.kind === 'last-recorded'
+      ? shownOwner.address
+      : shownOwner.kind === 'holder' &&
+          ownership.deed?.verdict === 'canonical' &&
+          ownership.registeredOwner === shownOwner.address
+        ? shownOwner.address
+        : null;
+
   const chip = verifiedGreen ? (
     <Chip tone="ok" chip="deed" state={status.key} small>
       Verified
     </Chip>
-  ) : outage || status.key === 'disputed' ? (
+  ) : status.key === 'stale' ? (
+    <Chip tone="neutral" chip="deed" state={status.key} small>
+      {status.badge}
+    </Chip>
+  ) : status.key === 'registry-behind' ? (
     <Chip tone="warn" chip="deed" state={status.key} small>
-      {outage ? 'Not checked' : 'Disputed'}
+      Record syncing
+    </Chip>
+  ) : holderDisputed ? (
+    <Chip tone="warn" chip="deed" state={status.key} small>
+      Sources disagree
+    </Chip>
+  ) : status.key === 'disputed' ? (
+    <Chip tone="warn" chip="deed" state={status.key} small>
+      Disputed
+    </Chip>
+  ) : outage ? (
+    <Chip tone="warn" chip="deed" state={status.key} small>
+      {lastVerifiedAt ? 'Unreachable' : 'Unverified'}
     </Chip>
   ) : null;
 
@@ -95,34 +130,78 @@ export default function DeedCard({
       ? { id: storedId, label: 'Inscription on record' }
       : null;
 
+  const unavailableText =
+    status.key === 'checking'
+      ? 'Checking Bitcoin…'
+      : status.key === 'no-deed-found' || status.key === 'no-deed-on-file'
+        ? 'No holder confirmed'
+        : holderDisputed || status.key === 'disputed'
+          ? 'Holder unavailable · sources disagree'
+          : status.key === 'stale'
+            ? 'Holder check out of date'
+            : 'Holder unavailable · Bitcoin unreachable';
+
+  const outageLine =
+    ownership.availability?.quorumReason === 'one_source'
+      ? status.badge
+      : since
+        ? `Bitcoin indexer unreachable since ${formatChainClock(since)}`
+        : 'Bitcoin indexer unreachable';
+
   return (
     <Card caption={holder ? 'Your deed' : 'Deed'} icon={icon} chip={chip} testId="deed-card">
       <p tabIndex={-1} data-swap-focus className="mt-3 font-mono text-[16px] text-text-1">
         {height}.bitmap
       </p>
-      <p className="mt-2 text-[12.5px] font-medium uppercase tracking-[0.12em] text-text-3">
-        {status.key === 'verified' || status.key === 'registry-behind' ? 'Holder on Bitcoin' : 'Last recorded holder'}
-      </p>
+      {isLiveHolder ? (
+        <p className="mt-2 text-[12.5px] font-medium uppercase tracking-[0.12em] text-text-3">
+          Holder on Bitcoin
+        </p>
+      ) : lastRecorded ? (
+        <p className="mt-2 text-[12.5px] font-medium uppercase tracking-[0.12em] text-text-3">
+          Last verified holder
+        </p>
+      ) : null}
 
       <dl className="mt-1">
-        <Row label={holder ? 'Your address' : 'Held by'}>
-          <span className="truncate font-mono" title={owner} data-testid="deed-holder">
-            {shortenAddress(owner)}
-          </span>
-          <CopyButton
-            text={owner}
-            label="address"
-            iconOnly
-            className="-my-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-text-2 hover:bg-surface-3 hover:text-text-1"
-          />
-        </Row>
+        {isLiveHolder && shownOwner.kind === 'holder' ? (
+          <Row label={holder ? 'Your address' : 'Held by'}>
+            <span className="truncate font-mono" title={shownOwner.address} data-testid="deed-holder">
+              {shortenAddress(shownOwner.address)}
+            </span>
+            <CopyButton
+              text={shownOwner.address}
+              label="address"
+              iconOnly
+              className="-my-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-text-2 hover:bg-surface-3 hover:text-text-1"
+            />
+          </Row>
+        ) : lastRecorded ? (
+          <Row label="Last recorded">
+            <span className="truncate font-mono" title={lastRecorded} data-testid="deed-holder">
+              {shortenAddress(lastRecorded)}
+            </span>
+            <CopyButton
+              text={lastRecorded}
+              label="address"
+              iconOnly
+              className="-my-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-text-2 hover:bg-surface-3 hover:text-text-1"
+            />
+          </Row>
+        ) : (
+          <Row label="Holder">
+            <span className="text-text-2" data-testid="deed-holder-unavailable">
+              {unavailableText}
+            </span>
+          </Row>
+        )}
         {data.chain && <Row label="Size">{formatBytes(data.chain.size)}</Row>}
         {data.chain && <Row label="Parcels">{parcelsText(data.chain.txCount)}</Row>}
       </dl>
 
       {outage ? (
         <>
-          <p className="mt-3 text-[14px] text-text-2" data-testid="deed-status-line">{holderLine ?? status.badge.replace(/^Not checked · /, '')}</p>
+          <p className="mt-3 text-[14px] text-text-2" data-testid="deed-status-line">{holderLine ?? outageLine}</p>
           <Callout
             tone="warn"
             icon={<CloudOff size={16} strokeWidth={1.75} aria-hidden="true" />}
@@ -131,9 +210,23 @@ export default function DeedCard({
             className="mt-3"
           >
             {lastVerifiedAt ? `Last check ${shortDate(lastVerifiedAt)}. ` : ''}
-            This is the last holder we confirmed; it says nothing about a change of hands. Reload later to check again.
+            {lastRecorded
+              ? 'This is the last holder Bitcoin sources confirmed; it says nothing about a change of hands. Reload later to check again.'
+              : ownership.availability?.quorumReason === 'one_source'
+                ? 'Only 1 Bitcoin source answered; writes are paused. Reload later to check again.'
+                : 'The holder cannot be confirmed right now. Reload later to check again.'}
           </Callout>
         </>
+      ) : holderDisputed ? (
+        <Callout
+          tone="warn"
+          icon={<CloudOff size={16} strokeWidth={1.75} aria-hidden="true" />}
+          title="Bitcoin sources do not agree on the holder."
+          testId="deed-disputed-holder"
+          className="mt-3"
+        >
+          A transfer may be confirming. Rechecking.
+        </Callout>
       ) : (
         <p className="mt-3 text-[14px] leading-[1.55] text-text-2" data-testid="deed-status-line">{holderLine ?? status.detail}</p>
       )}

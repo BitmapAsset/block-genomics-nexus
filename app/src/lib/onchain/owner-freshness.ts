@@ -79,6 +79,16 @@ import { agreeOnHolder, type SourceAnswer } from '@/lib/onchain/holder-agreement
 /** A holder that at least two distinct hosts named; `source` is `sources[0]`. */
 export type AgreedOwner = InscriptionOwner & { sources: string[] };
 
+/** Why the latest holder quorum check succeeded or could not name a holder. */
+export type QuorumReason = 'agreed' | 'one_source' | 'no_source' | 'disputed';
+
+/** Full result of a holder quorum check, carrying why it agreed or failed closed. */
+export interface OwnerResolution {
+  owner: AgreedOwner | null;
+  quorumReason: QuorumReason;
+  sources: string[];
+}
+
 /** How old an observation may be when a DISPLAY/READ path serves it. */
 export const DISPLAY_TTL_MS = 5 * 60 * 1000;
 
@@ -101,24 +111,28 @@ export type OwnerFreshness = 'auth' | 'display';
 
 interface Observation {
   owner: AgreedOwner | null;
+  quorumReason: QuorumReason;
+  sources: string[];
   /** When the indexer answered, not when the entry was read. */
   observedAt: number;
 }
 
 const observations = new Map<string, Observation>();
-const inFlight = new Map<string, Promise<AgreedOwner | null>>();
+const inFlight = new Map<string, Promise<OwnerResolution>>();
 
 interface ChainRecord {
-  /** Last time any source named a holder. */
+  /** Last time two distinct hosts agreed on a holder. */
   lastOkAt: number | null;
+  /** Last holder address two distinct hosts agreed on (preserved across outages). */
+  lastVerifiedOwner: string | null;
   /** First failed check after the last success; null while sources answer. */
   unavailableSince: number | null;
 }
 
 const chainRecords = new Map<string, ChainRecord>();
 
-/** One holder lookup across every source. null = no two sources agree on a holder. */
-async function queryHolder(inscriptionId: string): Promise<AgreedOwner | null> {
+/** One holder lookup across every source. owner === null when no two sources agree. */
+async function queryHolder(inscriptionId: string): Promise<OwnerResolution> {
   const [fromOrd, esplora] = await Promise.all([
     ordGetInscriptionOwner(inscriptionId),
     isSatTrackerEnabled() ? traceEachProvider(inscriptionId) : Promise.resolve([] as SourceAnswer[]),
@@ -133,13 +147,14 @@ async function queryHolder(inscriptionId: string): Promise<AgreedOwner | null> {
   const verdict = agreeOnHolder(answers);
   if (verdict.state === 'agreed') {
     const ordAgreed = fromOrd !== null && verdict.sources.includes(fromOrd.source ?? 'ord');
-    return {
+    const owner: AgreedOwner = {
       address: verdict.address,
       satpoint: verdict.satpoint,
       source: verdict.sources[0],
       sources: verdict.sources,
       ...(ordAgreed && fromOrd?.delegate ? { delegate: fromOrd.delegate } : {}),
     };
+    return { owner, quorumReason: 'agreed', sources: verdict.sources };
   }
   if (verdict.state === 'disputed') {
     forgetLocations(inscriptionId);
@@ -147,21 +162,72 @@ async function queryHolder(inscriptionId: string): Promise<AgreedOwner | null> {
       `[owner-freshness] sources disagree on ${inscriptionId}: ` +
         answers.map((a) => a.source + '=' + a.state + (a.state === 'ok' ? '' : '/' + a.reason)).join(' '),
     );
-    return null;
+    return { owner: null, quorumReason: 'disputed', sources: verdict.sources };
   }
   console.warn(`[owner-freshness] no two sources agree on ${inscriptionId} (${verdict.reason})`);
-  return null;
+  return { owner: null, quorumReason: verdict.reason, sources: verdict.sources };
 }
 
 function recordOutcome(inscriptionId: string, owner: AgreedOwner | null, at: number): void {
-  const rec = chainRecords.get(inscriptionId) ?? { lastOkAt: null, unavailableSince: null };
+  const rec = chainRecords.get(inscriptionId) ?? {
+    lastOkAt: null,
+    lastVerifiedOwner: null,
+    unavailableSince: null,
+  };
   if (owner) {
     rec.lastOkAt = at;
+    rec.lastVerifiedOwner = owner.address;
     rec.unavailableSince = null;
   } else if (rec.unavailableSince === null) {
     rec.unavailableSince = at;
   }
   chainRecords.set(inscriptionId, rec);
+}
+
+/**
+ * Current on-chain holder of an inscription together with the quorum reason
+ * (`agreed | one_source | no_source | disputed`) and sources.
+ *
+ * Keeps the exact same auth/display tier and fail-closed invariants as
+ * `resolveInscriptionOwner`: `owner` is non-null ONLY on `agreed`.
+ */
+export async function resolveInscriptionOwnerWithReason(
+  inscriptionId: string,
+  freshness: OwnerFreshness,
+): Promise<OwnerResolution> {
+  if (freshness === 'display') {
+    const cached = observations.get(inscriptionId);
+    if (cached) {
+      const ttl = cached.owner === null ? DISPLAY_NULL_TTL_MS : DISPLAY_TTL_MS;
+      if (Date.now() - cached.observedAt < ttl) {
+        return { owner: cached.owner, quorumReason: cached.quorumReason, sources: cached.sources };
+      }
+    }
+  }
+
+  // Coalesce. An open query is live, so joining it satisfies the auth invariant
+  // just as well as starting another one would — and starting another would
+  // queue behind the ord client's global throttle for no extra freshness.
+  const open = inFlight.get(inscriptionId);
+  if (open) return open;
+
+  const query = (async () => {
+    const result = await queryHolder(inscriptionId);
+    const observedAt = Date.now();
+    observations.set(inscriptionId, {
+      owner: result.owner,
+      quorumReason: result.quorumReason,
+      sources: result.sources,
+      observedAt,
+    });
+    recordOutcome(inscriptionId, result.owner, observedAt);
+    return result;
+  })().finally(() => {
+    inFlight.delete(inscriptionId);
+  });
+
+  inFlight.set(inscriptionId, query);
+  return query;
 }
 
 /**
@@ -183,34 +249,7 @@ export async function resolveInscriptionOwner(
   inscriptionId: string,
   freshness: OwnerFreshness,
 ): Promise<AgreedOwner | null> {
-  if (freshness === 'display') {
-    const cached = observations.get(inscriptionId);
-    if (cached) {
-      const ttl = cached.owner === null ? DISPLAY_NULL_TTL_MS : DISPLAY_TTL_MS;
-      if (Date.now() - cached.observedAt < ttl) {
-        return cached.owner;
-      }
-    }
-  }
-
-  // Coalesce. An open query is live, so joining it satisfies the auth invariant
-  // just as well as starting another one would — and starting another would
-  // queue behind the ord client's global throttle for no extra freshness.
-  const open = inFlight.get(inscriptionId);
-  if (open) return open;
-
-  const query = (async () => {
-    const owner = await queryHolder(inscriptionId);
-    const observedAt = Date.now();
-    observations.set(inscriptionId, { owner, observedAt });
-    recordOutcome(inscriptionId, owner, observedAt);
-    return owner;
-  })().finally(() => {
-    inFlight.delete(inscriptionId);
-  });
-
-  inFlight.set(inscriptionId, query);
-  return query;
+  return (await resolveInscriptionOwnerWithReason(inscriptionId, freshness)).owner;
 }
 
 /** Convenience for callers that only need the holder address. */
@@ -230,22 +269,30 @@ export async function resolveInscriptionOwnerAddress(
  */
 export function invalidateInscriptionOwner(inscriptionId: string): void {
   observations.delete(inscriptionId);
+  const rec = chainRecords.get(inscriptionId);
+  if (rec) rec.lastVerifiedOwner = null;
 }
 
 export interface OwnerAvailability {
   /**
    * `ok`: the latest check named a holder. `unavailable`: it did not (every
-   * source failed or could not place the inscription). `unchecked`: this
-   * process has not asked about the inscription yet.
+   * source failed, only one source answered, or sources disagreed). `unchecked`:
+   * this process has not asked about the inscription yet.
    */
   chain: 'ok' | 'unavailable' | 'unchecked';
   /** Source of the latest answer: an ord host label or `esplora:<host>`. */
   source: string | null;
+  /** Sources from the latest check (agreeing hosts when `agreed`). */
+  sources: string[];
+  /** Quorum outcome of the latest check, or null when `unchecked`. */
+  quorumReason: QuorumReason | null;
   /** When the latest check finished. */
   checkedAt: string | null;
-  /** Last time a source named a holder, as far as this process knows. */
+  /** Last time two distinct hosts agreed on a holder, as far as this process knows. */
   lastVerifiedAt: string | null;
-  /** Since when no source has, while `chain` is `unavailable`. */
+  /** Last holder address two distinct hosts agreed on, preserved across outages. */
+  lastVerifiedOwner: string | null;
+  /** Since when no two sources have agreed, while `chain` is `unavailable`. */
   unavailableSince: string | null;
 }
 
@@ -260,14 +307,26 @@ export function getOwnerAvailability(inscriptionId: string): OwnerAvailability {
   const obs = observations.get(inscriptionId);
   const rec = chainRecords.get(inscriptionId);
   if (!obs) {
-    return { chain: 'unchecked', source: null, checkedAt: null, lastVerifiedAt: isoOrNull(rec?.lastOkAt), unavailableSince: null };
+    return {
+      chain: 'unchecked',
+      source: null,
+      sources: [],
+      quorumReason: null,
+      checkedAt: null,
+      lastVerifiedAt: isoOrNull(rec?.lastOkAt),
+      lastVerifiedOwner: rec?.lastVerifiedOwner ?? null,
+      unavailableSince: null,
+    };
   }
   const ok = obs.owner !== null;
   return {
     chain: ok ? 'ok' : 'unavailable',
     source: ok ? obs.owner?.source ?? null : null,
+    sources: obs.sources,
+    quorumReason: obs.quorumReason,
     checkedAt: isoOrNull(obs.observedAt),
     lastVerifiedAt: isoOrNull(rec?.lastOkAt),
+    lastVerifiedOwner: rec?.lastVerifiedOwner ?? null,
     unavailableSince: ok ? null : isoOrNull(rec?.unavailableSince),
   };
 }

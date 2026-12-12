@@ -75,6 +75,8 @@ import {
   buildCreatorIndex,
   describeBlock,
   displayOwner,
+  lastRecordedOwner,
+  ownerDisplay,
   shortenAddress,
   creatorLabel,
   type BlockPageData,
@@ -235,19 +237,76 @@ describe('resolveDeedOwnership()', () => {
     const second = resolveDeedOwnership(record, failedCheck('2026-11-02T11:40:12.000Z'), holderFor, availabilityFor);
     expect(second.deed).toEqual(first.deed);
   });
+
+  it('threads quorumReason, lastVerifiedOwner and sources from availability onto ownership', () => {
+    const canonical = {
+      ...deedAnswer(BLOCK, 'canonical', INSCRIPTION),
+      verdict: 'canonical' as const,
+      source: 'memory' as const,
+    };
+    const o = resolveDeedOwnership(
+      record,
+      canonical,
+      () => ({ address: null, pending: false }),
+      () => ({
+        chain: 'unavailable' as const,
+        checkedAt: '2026-11-02T11:55:00.000Z',
+        lastVerifiedAt: '2026-11-02T11:40:00.000Z',
+        unavailableSince: '2026-11-02T11:55:00.000Z',
+        quorumReason: 'one_source' as const,
+        lastVerifiedOwner: ALICE,
+        sources: ['esplora:mempool.space'],
+      }),
+    );
+    expect(o.onChainOwner).toBeNull();
+    expect(o.availability).toEqual({
+      chain: 'unavailable',
+      unavailableSince: '2026-11-02T11:55:00.000Z',
+      lastVerifiedAt: '2026-11-02T11:40:00.000Z',
+      quorumReason: 'one_source',
+      lastVerifiedOwner: ALICE,
+      sources: ['esplora:mempool.space'],
+    });
+  });
 });
 
-describe('displayOwner()', () => {
-  it('prefers the chain over the app record', () => {
-    expect(
-      displayOwner(resolveOwnership({ ownerAddress: ALICE, inscriptionId: INSCRIPTION }, BOB)),
-    ).toBe(BOB);
+describe('displayOwner(), lastRecordedOwner(), ownerDisplay()', () => {
+  it('returns the live chain owner over the app record when DB differs from chain', () => {
+    const o = resolveOwnership({ ownerAddress: ALICE, inscriptionId: INSCRIPTION }, BOB);
+    expect(displayOwner(o)).toBe(BOB);
+    expect(lastRecordedOwner(o)).toBeNull();
+    expect(ownerDisplay(o)).toEqual({ kind: 'holder', address: BOB });
   });
 
-  it('falls back to the record when the indexer is silent', () => {
-    expect(
-      displayOwner(resolveOwnership({ ownerAddress: ALICE, inscriptionId: INSCRIPTION }, null)),
-    ).toBe(ALICE);
+  it('never falls back to an unverified database owner during an outage', () => {
+    const o = resolveOwnership({ ownerAddress: ALICE, inscriptionId: INSCRIPTION }, null);
+    expect(displayOwner(o)).toBeNull();
+    expect(lastRecordedOwner(o)).toBeNull();
+    expect(ownerDisplay(o)).toEqual({ kind: 'unavailable', address: null });
+  });
+
+  it('exposes registeredOwner only as last-recorded when it equals the last two-host on-chain answer', () => {
+    const matching = resolveOwnership({ ownerAddress: ALICE, inscriptionId: INSCRIPTION }, null, false, {
+      chain: 'unavailable',
+      unavailableSince: '2026-11-02T11:50:00.000Z',
+      lastVerifiedAt: '2026-11-02T11:40:00.000Z',
+      quorumReason: 'no_source',
+      lastVerifiedOwner: ALICE,
+    });
+    expect(displayOwner(matching)).toBeNull();
+    expect(lastRecordedOwner(matching)).toBe(ALICE);
+    expect(ownerDisplay(matching)).toEqual({ kind: 'last-recorded', address: ALICE });
+
+    const contradicted = resolveOwnership({ ownerAddress: ALICE, inscriptionId: INSCRIPTION }, null, false, {
+      chain: 'unavailable',
+      unavailableSince: '2026-11-02T11:50:00.000Z',
+      lastVerifiedAt: '2026-11-02T11:40:00.000Z',
+      quorumReason: 'no_source',
+      lastVerifiedOwner: BOB,
+    });
+    expect(displayOwner(contradicted)).toBeNull();
+    expect(lastRecordedOwner(contradicted)).toBeNull();
+    expect(ownerDisplay(contradicted)).toEqual({ kind: 'unavailable', address: null });
   });
 });
 
@@ -319,33 +378,74 @@ describe('describeBlock()', () => {
     expect(out).toBe(`Held by ${shortenAddress(ALICE)}`);
   });
 
-  it('never says "Held by" off the deed rule, even when the stored id’s holder matches', () => {
+  it('never says "Held by" or leaks an unverified DB owner off the deed rule, even when the stored id’s holder matches', () => {
     const stored = resolveOwnership({ ownerAddress: ALICE, inscriptionId: INSCRIPTION }, ALICE);
     for (const ownership of [
       stored,
       { ...stored, deed: { verdict: 'undetermined' as const, canonicalId: null, checkedAt: null, unreachableSince: null } },
     ]) {
-      const out = describeBlock(data({ ownership }));
+      const out = describeBlock(data({ claimed: true, ownership }));
       expect(out).not.toContain('Held by');
-      expect(out).toBe(`Registered to ${shortenAddress(ALICE)} (not verified)`);
+      expect(out).not.toContain(shortenAddress(ALICE));
+      expect(out).toBe('Holder unavailable · Bitcoin unreachable');
     }
   });
 
-  it('labels an unchecked record as registered, not held', () => {
-    // No inscription id on file: the chain was never asked (the 840000 case).
+  it('never leaks a stale database owner during an outage when never confirmed on-chain (the 840000 case)', () => {
     const out = describeBlock(
-      data({ ownership: resolveOwnership({ ownerAddress: ALICE, inscriptionId: null }, null) }),
+      data({ claimed: true, ownership: resolveOwnership({ ownerAddress: ALICE, inscriptionId: null }, null) }),
     );
-    expect(out).toBe(`Registered to ${shortenAddress(ALICE)} (not verified)`);
+    expect(out).toBe('Holder unavailable · Bitcoin unreachable');
+    expect(out).not.toContain('Held by');
+    expect(out).not.toContain(shortenAddress(ALICE));
+  });
+
+  it('labels registeredOwner as last recorded (never Held by) during an outage only when it equals the last on-chain answer', () => {
+    const out = describeBlock(
+      data({
+        claimed: true,
+        ownership: resolveOwnership({ ownerAddress: ALICE, inscriptionId: INSCRIPTION }, null, false, {
+          chain: 'unavailable',
+          unavailableSince: '2026-11-02T11:50:00.000Z',
+          lastVerifiedAt: '2026-11-02T11:40:00.000Z',
+          quorumReason: 'no_source',
+          lastVerifiedOwner: ALICE,
+        }),
+      }),
+    );
+    expect(out).toBe(`Last recorded ${shortenAddress(ALICE)} (not verified)`);
     expect(out).not.toContain('Held by');
   });
 
-  it('labels the record, not the live holder, when the chain disagrees with it', () => {
+  it('shows the live chain owner, never the stale DB owner, when DB differs from chain on the deed rule', () => {
     const out = describeBlock(
-      data({ ownership: resolveOwnership({ ownerAddress: ALICE, inscriptionId: INSCRIPTION }, BOB) }),
+      data({
+        claimed: true,
+        ownership: {
+          ...resolveOwnership({ ownerAddress: ALICE, inscriptionId: INSCRIPTION }, BOB),
+          deed: { verdict: 'canonical', canonicalId: INSCRIPTION, checkedAt: null, unreachableSince: null },
+        },
+      }),
     );
-    expect(out).toBe(`Registered to ${shortenAddress(ALICE)} (not verified)`);
-    expect(out).not.toContain('Held by');
+    expect(out).toBe(`Holder on Bitcoin ${shortenAddress(BOB)}`);
+    expect(out).not.toContain(shortenAddress(ALICE));
+  });
+
+  it('says sources disagree when the holder quorum is disputed and no matching last on-chain owner exists', () => {
+    const out = describeBlock(
+      data({
+        claimed: true,
+        ownership: resolveOwnership({ ownerAddress: ALICE, inscriptionId: INSCRIPTION }, null, false, {
+          chain: 'unavailable',
+          unavailableSince: '2026-11-02T11:50:00.000Z',
+          lastVerifiedAt: null,
+          quorumReason: 'disputed',
+          lastVerifiedOwner: null,
+        }),
+      }),
+    );
+    expect(out).toBe('Holder unavailable · sources disagree');
+    expect(out).not.toContain(shortenAddress(ALICE));
   });
 
   it('includes chain stats and build counts, singular and plural', () => {
@@ -743,9 +843,7 @@ describe('fetchBlockCardFacts()', () => {
     });
   });
 
-  it('keeps the record, unverified, when the live holder differs from it', async () => {
-    // The card says "LAST RECORDED" for this; naming BOB under that label
-    // would be false, and "HELD BY" is reserved for a confirmed record.
+  it('returns the live canonical chain owner and hides the stale DB owner when DB differs from chain', async () => {
     mockBlockFindUnique.mockResolvedValue({ ownerAddress: ALICE, inscriptionId: INSCRIPTION });
     mockObjectCount.mockResolvedValue(7);
     mockGetInscriptionOwner.mockResolvedValue(BOB);
@@ -755,29 +853,30 @@ describe('fetchBlockCardFacts()', () => {
     await settleWarm();
 
     expect(await fetchBlockCardFacts(BLOCK)).toEqual({
-      owner: ALICE,
-      verified: false,
+      owner: BOB,
+      verified: true,
       objectCount: 7,
       claimed: true,
     });
   });
 
-  it('falls back to the recorded owner, unverified, when the indexer is silent', async () => {
+  it('returns null owner (never leaks stale DB owner) when the indexer is silent and never verified', async () => {
     mockBlockFindUnique.mockResolvedValue({ ownerAddress: ALICE, inscriptionId: INSCRIPTION });
     mockObjectCount.mockResolvedValue(2);
     mockGetInscriptionOwner.mockResolvedValue(null);
 
     const facts = await fetchBlockCardFacts(BLOCK);
-    expect(facts.owner).toBe(ALICE);
+    expect(facts.owner).toBeNull();
     expect(facts.verified).toBe(false);
+    expect(facts.claimed).toBe(true);
   });
 
-  it('never verifies a record with no inscription id on file', async () => {
+  it('never verifies or leaks a record with no cached deed answer', async () => {
     mockBlockFindUnique.mockResolvedValue({ ownerAddress: ALICE, inscriptionId: null });
     mockObjectCount.mockResolvedValue(0);
 
     expect(await fetchBlockCardFacts(BLOCK)).toEqual({
-      owner: ALICE,
+      owner: null,
       verified: false,
       objectCount: 0,
       claimed: true,
@@ -804,23 +903,22 @@ describe('fetchBlockCardFacts() on the deed rule, from cached answers only', () 
   const STORED = 'storedcopyinscription0i0';
   const CANONICAL = 'canonicaldeedinscription0i0';
 
-  it('a row whose stored inscription id is not the canonical deed renders "LAST RECORDED"', async () => {
+  it('a row whose stored inscription id is not the canonical deed reports the canonical deed holder, never the copy holder', async () => {
     mockBlockFindUnique.mockResolvedValue({ ownerAddress: ALICE, inscriptionId: STORED });
     mockObjectCount.mockResolvedValue(1);
     mockDeedVerdictFindUnique.mockResolvedValue({ height: BLOCK, inscriptionId: CANONICAL, ruleId: 'test-rule' });
-    // The copy's holder matches the record; the deed's holder does not.
+    // The copy's holder matches the record; the canonical deed's holder is BOB.
     mockGetInscriptionOwner.mockImplementation(async (id: string) => (id === STORED ? ALICE : BOB));
 
     await fetchBlockCardFacts(BLOCK);
     await settleWarm();
     const facts = await fetchBlockCardFacts(BLOCK);
 
-    // verified: false is what prints "LAST RECORDED" (og/block/[height]/route.tsx).
-    expect(facts).toEqual({ owner: ALICE, verified: false, objectCount: 1, claimed: true });
+    expect(facts).toEqual({ owner: BOB, verified: true, objectCount: 1, claimed: true });
     expect(mockGetInscriptionOwner.mock.calls.map((c) => c[0])).not.toContain(STORED);
   });
 
-  it('no cached deed answer: "LAST RECORDED", even when the stored id’s holder equals the record', async () => {
+  it('no cached deed answer: owner is null and unverified, even when the stored id’s holder equals the record', async () => {
     mockBlockFindUnique.mockResolvedValue({ ownerAddress: ALICE, inscriptionId: INSCRIPTION });
     mockObjectCount.mockResolvedValue(0);
     mockGetInscriptionOwner.mockResolvedValue(ALICE);
@@ -828,7 +926,9 @@ describe('fetchBlockCardFacts() on the deed rule, from cached answers only', () 
     await fetchBlockCardFacts(BLOCK);
     await settleWarm();
 
-    expect((await fetchBlockCardFacts(BLOCK)).verified).toBe(false);
+    const facts = await fetchBlockCardFacts(BLOCK);
+    expect(facts.verified).toBe(false);
+    expect(facts.owner).toBeNull();
   });
 
   it('a stored deed answer from another rule is not used', async () => {

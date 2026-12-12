@@ -224,11 +224,12 @@ describe('dark states', () => {
   it('claimed + indexer unreachable: amber chip with the time, last recorded holder, stored id on record', async () => {
     mockFetchBlockPageData.mockResolvedValue(pageData({ claimed: true, ownership: unreachable }));
     const html = await render();
-    expect(chipOf(html)).toBe('Deed not checked');
-    // The chip says "Not checked"; the line under it gives the reason without saying it again.
+    expect(chipOf(html)).toBe('Unverified · Bitcoin unreachable');
+    // The chip says "Unverified"; the line under it gives the reason without saying it again.
     expect(cardOf(html, 'deed-card')).toContain('>Bitcoin indexer unreachable since 11:40 UTC<');
-    expect(cardOf(html, 'deed-card').match(/Not checked/g)).toHaveLength(1);
-    expect(html).toContain(ALICE);
+    expect(cardOf(html, 'deed-card').match(/Unverified/g)).toHaveLength(1);
+    expect(cardOf(html, 'deed-card')).toContain('Holder unavailable · Bitcoin unreachable');
+    expect(html).not.toContain(ALICE);
     expect(cardOf(html, 'deed-card')).toContain('Inscription on record');
     expect(html).toContain(`href="${ORD(STORED)}"`);
     expect(cardOf(html, 'deed-card')).toContain('(may be out of date)');
@@ -245,10 +246,10 @@ describe('dark states', () => {
     );
     mockFetchBlockPageData.mockResolvedValue(pageData({ claimed: true, ownership }));
     const html = await render();
-    expect(chipOf(html)).toBe('Deed not checked');
+    expect(chipOf(html)).toBe('Unverified · Bitcoin unreachable');
     // The card says the facts once: the status title and the callout, not the long detail.
     expect(cardOf(html, 'deed-card')).toContain('>Bitcoin indexer unreachable<');
-    expect(cardOf(html, 'deed-card').match(/Not checked/g)).toHaveLength(1);
+    expect(cardOf(html, 'deed-card').match(/Unverified/g)).toHaveLength(1);
     expect(cardOf(html, 'deed-card')).toContain('data-testid="deed-outage"');
     expect(html).not.toContain('could not be checked right now');
     expect(deedIsGreen(html)).toBe(false);
@@ -261,7 +262,8 @@ describe('dark states', () => {
     );
     const html = await render();
     expect(deedIsGreen(html)).toBe(false);
-    expect(chipOf(html)).not.toMatch(/verified/i);
+    expect(chipOf(html)).toBe('Unverified · Bitcoin unreachable');
+    expect(chipOf(html)).not.toMatch(/\bverified\b/i);
   });
 
   it('verified on the deed rule: the only green state, with its age', async () => {
@@ -305,8 +307,9 @@ describe('dark states', () => {
     mockProfileFindFirst.mockResolvedValue({ handle: 'keeper720143' });
     mockFetchBlockPageData.mockResolvedValue(pageData({ claimed: true, ownership: unreachable, objects: objects(61), objectCount: 61 }));
     const html = await render();
-    expect(html).toContain('data-state="answers-chat"');
-    expect(html).toContain('>Answers chat<');
+    expect(html).toContain('data-state="takes-messages"');
+    expect(html).toContain('>Takes messages<');
+    expect(html).not.toContain('Answers chat');
     expect(html).not.toContain('Last heartbeat');
     expect(html).toMatch(/<button[^>]*data-action="talk"[^>]*>.*Talk to Guardian #720143<\/button>/);
     expect(html).not.toContain('?chat=1');
@@ -486,7 +489,7 @@ describe('Deed card', () => {
     );
     const withDate = await render();
     expect(cardOf(withDate, 'deed-card')).toContain('Last check Oct 31.');
-    expect(chipOf(withDate)).toMatch(/^Deed not checked · last verified \d+ days ago$/);
+    expect(chipOf(withDate)).toMatch(/^Last verified \d+ days ago · chain unreachable$/);
   });
 
   it('the inscription link: first valid, on record, or none', async () => {
@@ -513,7 +516,8 @@ describe('Deed card', () => {
   it('chain: null: no size or parcel rows', async () => {
     mockFetchBlockPageData.mockResolvedValue(pageData({ claimed: true, ownership: unreachable, chain: null }));
     const card = cardOf(await render(), 'deed-card');
-    expect(card).toContain('Held by');
+    expect(card).toContain('Holder unavailable · Bitcoin unreachable');
+    expect(card).not.toContain('Held by');
     expect(card).not.toContain('>Size<');
     expect(card).not.toContain('>Parcels<');
   });
@@ -596,15 +600,31 @@ const STATES: StateCase[] = [
     green: true,
   },
   {
+    name: 'claimed + stale check (over 15 min, no failure)',
+    setup: () =>
+      mockFetchBlockPageData.mockResolvedValue(
+        pageData({
+          claimed: true,
+          ownership: {
+            ...verified,
+            deed: { verdict: 'canonical', canonicalId: STORED, checkedAt: new Date(NOW - 20 * 60_000).toISOString(), unreachableSince: null },
+          },
+        }),
+      ),
+    has: ['Last verified 20 min ago', 'Last recorded', 'First valid inscription'],
+    hasNot: ['chain unreachable', 'Deed checks are paused.', 'data-testid="deed-outage"', 'Held by'],
+    green: false,
+  },
+  {
     name: 'claimed + unreachable, no last verified time',
     setup: () => mockFetchBlockPageData.mockResolvedValue(pageData({ claimed: true, ownership: unreachable })),
-    has: ['Deed not checked', 'We can&#x27;t check the deed on Bitcoin right now.', 'Deed checks are paused.'],
+    has: ['Unverified · Bitcoin unreachable', 'We can&#x27;t check the deed on Bitcoin right now.', 'Deed checks are paused.'],
     hasNot: ['Last check', 'last verified'],
   },
   {
     name: 'claimed + unreachable, with a last verified time',
     setup: () => mockFetchBlockPageData.mockResolvedValue(pageData({ claimed: true, ownership: { ...unreachable, availability: lastVerified } })),
-    has: ['Deed not checked · last verified', 'Last check Oct 31.'],
+    has: ['Last verified 2 days ago · chain unreachable', 'Last check Oct 31.'],
   },
   {
     name: 'checking',
@@ -622,13 +642,14 @@ const STATES: StateCase[] = [
     name: 'no-deed-found',
     setup: () =>
       mockFetchBlockPageData.mockResolvedValue(pageData({ claimed: true, ownership: { ...unreachable, deed: { ...unreachable.deed, verdict: 'none' } } })),
-    has: ['No valid deed found', 'Bitcoin shows no valid deed inscription for this block yet.', 'Last recorded holder'],
-    hasNot: ['Nobody has inscribed'],
+    has: ['No valid deed found', 'Bitcoin shows no valid deed inscription for this block yet.', 'No holder confirmed'],
+    hasNot: ['Nobody has inscribed', 'Last recorded holder', ALICE],
   },
   {
     name: 'active hosted guardian with a model',
     setup: () => mockGuardianFindFirst.mockResolvedValue(guardianRow()),
-    has: ['data-action="talk"', 'Talk to Guardian #720143', 'Guardian Guardian #720143 · Answers chat', 'Keep private details to yourself.'],
+    has: ['data-action="talk"', 'Talk to Guardian #720143', 'Guardian #720143 · Takes messages', 'Keep private details to yourself.'],
+    hasNot: ['Answers chat', 'Guardian Guardian'],
   },
   {
     name: 'active guardian without a model',
