@@ -63,11 +63,12 @@ describe('GuardianHoldPrompt', () => {
     expect(link.getAttribute('href')).toBe(`/world/${HEIGHT}`);
   });
 
-  it('connected holder (record-only when onChainOwner is null): shows setup link', () => {
+  // The holder rule needs a live on-chain owner: a database record alone never unlocks holder controls.
+  it('record-only owner (onChainOwner is null): hides setup link', () => {
     connect(HOLDER);
     render(<GuardianHoldPrompt height={HEIGHT} owner={{ onChainOwner: null, registeredOwner: HOLDER }} />);
-    expect(screen.getByTestId('guardian-setup').getAttribute('href')).toBe(`/world/${HEIGHT}`);
-    expect(screen.queryByTestId('guardian-connect')).toBeNull();
+    expect(screen.queryByTestId('guardian-setup')).toBeNull();
+    expect(screen.getByTestId('guardian-connect')).toBeTruthy();
   });
 
   it('stale registered owner when onChainOwner is another address: hides setup link', () => {
