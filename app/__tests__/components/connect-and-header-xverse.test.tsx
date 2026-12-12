@@ -48,6 +48,7 @@ import ConnectPage from '@/app/(site)/connect/page';
 import WalletConnect from '@/components/auth/WalletConnect';
 import { AuthProvider } from '@/context/AuthContext';
 import { CONNECT_TIMEOUT_MS, GlobalWalletProvider } from '@/context/GlobalWalletContext';
+import { xverseBrowserLink } from '@/lib/mobile-wallet-links';
 
 const ORDINALS = 'bc1pconnectpageordinals0000000000000000000000000000000000000';
 const PAYMENT = 'bc1qconnectpagepayment00000000000000000000000';
@@ -99,6 +100,7 @@ afterEach(() => {
   jest.useRealTimers();
   delete (window as unknown as { BitcoinProvider?: unknown }).BitcoinProvider;
   window.localStorage.clear();
+  window.history.pushState({}, '', '/');
   jest.restoreAllMocks();
 });
 
@@ -288,4 +290,51 @@ it('deny path on /connect shows "User closed the wallet popup." and Retry, and r
 
   expect(within(page).getByText('Choose your anchor block')).not.toBeNull();
   expect(within(header).getByRole('button', { name: /bc1pco…0000/ })).not.toBeNull();
+});
+
+describe('/connect mobile wallet guidance', () => {
+  const MOBILE_UA =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+  const DESKTOP_UA =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+
+  it('shows "Open in Xverse" with the encoded current URL on a mobile browser when no wallet is detected', () => {
+    jest.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(MOBILE_UA);
+    window.history.pushState({}, '', '/connect?ref=mobile');
+
+    renderConnectWithHeader();
+    const page = screen.getByTestId('connect-page');
+
+    expect(
+      within(page).getByRole('heading', { name: 'On a phone, open this page in your wallet app' }),
+    ).not.toBeNull();
+    const xverseLink = within(page).getByRole('link', { name: 'Open in Xverse' });
+    expect(xverseLink.getAttribute('href')).toBe(xverseBrowserLink(window.location.href));
+    expect(within(page).getByText(/Using UniSat or OKX\?/i)).not.toBeNull();
+    expect(within(page).getByText(/Install a wallet to continue/i)).not.toBeNull();
+  });
+
+  it('does not show "Open in Xverse" on a desktop browser when no wallet is detected', () => {
+    jest.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(DESKTOP_UA);
+
+    renderConnectWithHeader();
+    const page = screen.getByTestId('connect-page');
+
+    expect(within(page).queryByRole('link', { name: 'Open in Xverse' })).toBeNull();
+    expect(
+      within(page).queryByRole('heading', { name: 'On a phone, open this page in your wallet app' }),
+    ).toBeNull();
+    expect(within(page).getByText(/Install a wallet to continue/i)).not.toBeNull();
+  });
+
+  it('hides "Open in Xverse" on a mobile browser when a wallet is detected', () => {
+    jest.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(MOBILE_UA);
+    installXverseProvider(async () => CONNECTED);
+
+    renderConnectWithHeader();
+    const page = screen.getByTestId('connect-page');
+
+    expect(within(page).queryByRole('link', { name: 'Open in Xverse' })).toBeNull();
+    expect(within(page).getByRole('button', { name: /Xverse/i })).not.toBeNull();
+  });
 });
