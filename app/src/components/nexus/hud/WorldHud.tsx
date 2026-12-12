@@ -6,12 +6,15 @@
  * refs; a tick changes no React state. Neutral surfaces only: the world view has no main action in this HUD.
  */
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, Footprints, Pause, Plane, Play, ScanSearch, Zap } from 'lucide-react';
 import { menuRow } from '@/components/ui/menu';
 import type { ViewMode } from '../ParcelView';
 import type { WorldTelemetry } from './telemetry';
 import { formatDistance, formatKmh, formatMetres, rulerFor, worldScaleChip } from './scale';
+import { useWorldHotkeys } from './hotkeys';
+import OnboardingHint from './OnboardingHint';
+import ControlsLegend from './ControlsLegend';
 
 export const SPEED_MIN_KMH = 20;
 export const SPEED_MAX_KMH = 200;
@@ -51,6 +54,8 @@ const pressedClass = 'border-line-3 bg-surface-3 font-semibold text-text-1 ring-
 const restingClass = 'border-line-2 bg-bg-primary/95 font-medium text-text-2 hover:text-text-1';
 const panelClass = 'rounded-[16px] border border-line-2 bg-bg-primary/95 backdrop-blur';
 const hudButton = `${hudBase} justify-center`;
+const keycapClass =
+  'inline-flex h-5 min-w-[20px] items-center justify-center rounded border border-line-2 bg-surface-2 px-1 font-mono text-[11px] font-medium leading-none text-text-3';
 
 const modeButton = (pressed: boolean) => `${hudBase} justify-start ${pressed ? pressedClass : restingClass}`;
 
@@ -76,6 +81,8 @@ export default function WorldHud(props: WorldHudProps) {
   const rulerLabelRef = useRef<HTMLSpanElement>(null);
   const hadFocus = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [legendOpen, setLegendOpen] = useState(false);
+  const [hintVisible, setHintVisible] = useState(false);
   const menuId = useId();
   const speedId = useId();
 
@@ -146,14 +153,50 @@ export default function WorldHud(props: WorldHudProps) {
     };
   }, [menuOpen]);
 
+  const focusActiveMode = useCallback((targetMode: ViewMode = viewMode) => {
+    const target =
+      targetMode === 'flyover'
+        ? flyRef.current
+        : targetMode === 'street'
+          ? (walkRef.current ?? flyRef.current)
+          : analyzeRef.current;
+    target?.focus();
+  }, [viewMode]);
+
+  useWorldHotkeys(
+    {
+      fly: () => {
+        setMenuOpen(false);
+        onViewMode('flyover');
+      },
+      walk: phone
+        ? undefined
+        : () => {
+            setMenuOpen(false);
+            onViewMode('street');
+          },
+      orbit: () => {
+        setMenuOpen(false);
+        const idx = ANALYZE_ROWS.findIndex((r) => r.mode === viewMode);
+        onViewMode(idx === -1 ? 'isometric' : ANALYZE_ROWS[(idx + 1) % ANALYZE_ROWS.length].mode);
+      },
+      tour: () => {
+        onAutoTour(!autoTour);
+      },
+      help: () => {
+        setLegendOpen((open) => !open);
+      },
+    },
+    true,
+  );
+
   // Focus on swap: a mode change that removed the focused control moves focus to the shown mode's button.
   useLayoutEffect(() => {
     if (!hadFocus.current || typeof document === 'undefined') return;
     const active = document.activeElement;
     if (active && active !== document.body) return;
-    const target = viewMode === 'flyover' ? flyRef.current : viewMode === 'street' ? walkRef.current : analyzeRef.current;
-    target?.focus();
-  }, [viewMode]);
+    focusActiveMode(viewMode);
+  }, [viewMode, focusActiveMode]);
 
   const choose = (mode: ViewMode) => {
     setMenuOpen(false);
@@ -199,6 +242,7 @@ export default function WorldHud(props: WorldHudProps) {
           >
             <Plane size={18} strokeWidth={1.75} aria-hidden="true" />
             Fly
+            {!phone && <kbd aria-hidden="true" data-keycap="1" className={`ml-auto ${keycapClass}`}>1</kbd>}
           </button>
           {!phone && (
             <button
@@ -210,6 +254,7 @@ export default function WorldHud(props: WorldHudProps) {
             >
               <Footprints size={18} strokeWidth={1.75} aria-hidden="true" />
               Walk
+              <kbd aria-hidden="true" data-keycap="2" className={`ml-auto ${keycapClass}`}>2</kbd>
             </button>
           )}
           <div ref={analyzeBox} className={phone ? 'relative min-w-0' : 'relative'}>
@@ -223,7 +268,8 @@ export default function WorldHud(props: WorldHudProps) {
             >
               <ScanSearch size={18} strokeWidth={1.75} aria-hidden="true" />
               <span className="truncate">{analyzeRow ? `Analyze · ${analyzeRow.label}` : 'Analyze'}</span>
-              <ChevronDown size={16} strokeWidth={1.75} aria-hidden="true" className="ml-auto" />
+              {!phone && <kbd aria-hidden="true" data-keycap="3" className={`ml-auto ${keycapClass}`}>3</kbd>}
+              <ChevronDown size={16} strokeWidth={1.75} aria-hidden="true" className={phone ? 'ml-auto' : undefined} />
             </button>
             {/* The rows open over the HUD, out of the column's flow, so the readouts below never move. */}
             {menuOpen && (
@@ -280,6 +326,7 @@ export default function WorldHud(props: WorldHudProps) {
                 >
                   {autoTour ? <Pause size={16} strokeWidth={1.75} aria-hidden="true" /> : <Play size={16} strokeWidth={1.75} aria-hidden="true" />}
                   {tourLabel}
+                  {!phone && <kbd aria-hidden="true" data-keycap="T" className={`ml-1 ${keycapClass}`}>T</kbd>}
                 </button>
                 <label htmlFor={speedId} className="text-[13px] text-text-2">
                   {showTourSpeed ? 'Tour speed' : 'Flying speed'} · {speedValue} km/h
@@ -321,7 +368,20 @@ export default function WorldHud(props: WorldHudProps) {
         {isFly && autoTour && <div data-testid="world-ruler-slot" className="h-[32px] self-start">{ruler}</div>}
       </div>
 
-      {!phone && ((isFly && !autoTour) || isWalk) && (
+      <OnboardingHint
+        viewMode={viewMode}
+        autoTour={autoTour}
+        onAutoTour={onAutoTour}
+        onViewMode={onViewMode}
+        telemetry={telemetry}
+        phone={phone}
+        reducedMotion={reducedMotion}
+        tourStarted={tourStarted}
+        onActiveChange={setHintVisible}
+        onFocusRestore={focusActiveMode}
+      />
+
+      {!phone && !hintVisible && ((isFly && !autoTour) || isWalk) && (
         <p
           data-testid="world-hints"
           className={`${panelClass} absolute bottom-[calc(76px+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 whitespace-nowrap px-4 py-2 text-[12px] text-text-3`}
@@ -331,6 +391,13 @@ export default function WorldHud(props: WorldHudProps) {
             : 'W A S D walk · Shift run · drag to look'}
         </p>
       )}
+
+      <ControlsLegend
+        phone={phone}
+        open={legendOpen}
+        onOpenChange={setLegendOpen}
+        bindHotkey={false}
+      />
     </div>
   );
 }
