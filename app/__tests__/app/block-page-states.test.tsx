@@ -310,7 +310,7 @@ describe('dark states', () => {
     expect(html).not.toContain('Last heartbeat');
     expect(html).toMatch(/<button[^>]*data-action="talk"[^>]*>.*Talk to Guardian #720143<\/button>/);
     expect(html).not.toContain('?chat=1');
-    expect(html).toContain('Built here · 61 objects · last change');
+    // Builds are listed in the World tab now (Activity is signed events only).
     expect(html).toContain('Showing 24 of 61');
     expect(html).not.toContain('Registered by the deed holder');
     expect(html).not.toContain('data-testid="guardian-last"');
@@ -415,7 +415,9 @@ describe('dark states', () => {
     commonChecks(html);
   });
 
-  it('the hero art, then Guardian, Deed and Build, then Activity, then Block facts', async () => {
+  // The identity, deed chip and primary action come before the art, so they are on a
+  // phone's first screen; the art follows (beside them from 840 px).
+  it('the identity and chips, then the hero art, then Guardian, Deed and Build, then Activity, then Block facts', async () => {
     mockGuardianFindFirst.mockResolvedValue(guardianRow());
     mockFetchBlockPageData.mockResolvedValue(pageData({ claimed: true, ownership: unreachable, objects: objects(3), objectCount: 3 }));
     const html = await render();
@@ -425,9 +427,9 @@ describe('dark states', () => {
       return i;
     };
     const order = [
-      at(`<img src="/api/v1/block-thumbnail/${HEIGHT}.png`),
       at('<h1'),
       at('data-testid="deed-chip"'),
+      at(`<img src="/api/v1/block-thumbnail/${HEIGHT}.png`),
       at('data-testid="guardian-card"'),
       at('data-testid="deed-card"'),
       at('data-testid="build-card"'),
@@ -653,7 +655,7 @@ const STATES: StateCase[] = [
   {
     name: 'flag off with builds',
     setup: () => mockFetchBlockPageData.mockResolvedValue(pageData({ objects: objects(3), objectCount: 3 })),
-    has: ['Built here · 3 objects', '3 things built'],
+    has: ['Lantern 2', 'Built on this block'],
     hasNot: ['signed events carry a proof'],
   },
   { name: 'flag off, empty', setup: () => {}, has: ['Nothing has happened here yet', 'Nothing built yet'] },

@@ -42,11 +42,12 @@ import type { PublicBlockEvent } from '@/lib/block-event-core';
  * who holds the deed *right now*, which is a live indexer answer. That also
  * keeps the build free of any database or network dependency.
  *
- * Layout, top to bottom (one column on a phone): the hero (the artwork, the
- * block's identity, its deed and guardian chips and the page's one main action,
- * Enter the block), then three cards (Guardian, Deed, Build; the Deed card
- * first when the block has no guardian), Activity, and three tabs (World ·
- * Experiences · Block facts). All server-rendered, so a crawler reads the
+ * Layout, top to bottom (one column on a phone): the hero (the block's
+ * identity, its deed and guardian chips, the page's one main action, Enter the
+ * block, then the artwork; two columns from 840 px), three cards (Guardian,
+ * Deed, Build; two columns from 840 px, three from 1200 px; the Deed card
+ * first when the block has no guardian), Activity (signed events only), and
+ * three tabs (World · Experiences · Block facts). All server-rendered, so a crawler reads the
  * whole page. On a claimed block each card also carries the connected holder's
  * variant (bg98a2), which HolderSwitch shows once the wallet matches the
  * holder; the hero and the phone dock are the same for everyone. Nothing here
@@ -290,34 +291,38 @@ function MarketPanel({ market }: { market: BlockMarket | null }) {
 // ── Tab panels ──────────────────────────────────────────────────────────
 
 /**
- * `listBuilds` is false while Activity above already lists the builds (event
- * store off or empty), so the same list is not shown twice.
+ * The World tab: everything built on this block and its parcels on record.
+ * Always renders the builds list so the World tab's badge matches what the
+ * panel lists (objects + parcels).
  */
-function WorldPanel({ data, listBuilds }: { data: BlockPageData; listBuilds: boolean }) {
+function WorldPanel({ data }: { data: BlockPageData }) {
   const { height } = data;
-  const listsBuilds = listBuilds && data.objects.length > 0;
+  const hasBuilds = data.objectCount > 0 || data.objects.length > 0;
+  const hasParcels = data.parcelCount > 0 || data.parcels.length > 0;
   return (
     <>
-      {!listsBuilds && data.parcelCount === 0 && (
+      {!hasBuilds && !hasParcels && (
         <p className="text-sm text-text-2">Builds and parcels on record for {height}.bitmap are listed here once there are any.</p>
       )}
 
       {/* Empty land is said once, on the Build card above. */}
-      {listBuilds && data.objects.length > 0 && (
+      {hasBuilds && (
         <Section title="Built on this block" count={data.objectCount}>
-          <ul className="grid gap-3 sm:grid-cols-2">
-            {data.objects.map((o) => (
-              <li key={o.id} className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-5 py-4">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="truncate text-sm font-medium text-text-primary">{o.name || 'Untitled'}</span>
-                  <span className="shrink-0 text-[11px] uppercase tracking-wider text-text-secondary">{o.objectType}</span>
-                </div>
-                <div className="mt-2">
-                  <CreatorTag creator={o.creator} prefix="Built by" />
-                </div>
-              </li>
-            ))}
-          </ul>
+          {data.objects.length > 0 && (
+            <ul className="grid gap-3 sm:grid-cols-2">
+              {data.objects.map((o) => (
+                <li key={o.id} className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-5 py-4">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="truncate text-sm font-medium text-text-primary">{o.name || 'Untitled'}</span>
+                    <span className="shrink-0 text-[11px] uppercase tracking-wider text-text-secondary">{o.objectType}</span>
+                  </div>
+                  <div className="mt-2">
+                    <CreatorTag creator={o.creator} prefix="Built by" />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
           {data.objectCount > data.objects.length && (
             <p className="mt-4 text-sm text-text-secondary">
               Showing {data.objects.length} of {formatNumber(data.objectCount)}.{' '}
@@ -327,19 +332,24 @@ function WorldPanel({ data, listBuilds }: { data: BlockPageData; listBuilds: boo
               .
             </p>
           )}
+          <p className="mt-4 text-xs text-text-secondary">
+            Attribution is permanent: it records who built each object, not who owns the block today.
+          </p>
         </Section>
       )}
 
-      {data.parcelCount > 0 && (
+      {hasParcels && (
         <Section title="Parcels" count={data.parcelCount}>
-          <ul className="flex flex-wrap gap-2">
-            {data.parcels.map((p) => (
-              <li key={p.txIndex} className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-2">
-                <span className="font-mono text-xs text-text-primary">#{p.txIndex}</span>
-                {p.owner && <span className="ml-2 text-xs text-text-secondary">{creatorLabel(p.owner)}</span>}
-              </li>
-            ))}
-          </ul>
+          {data.parcels.length > 0 && (
+            <ul className="flex flex-wrap gap-2">
+              {data.parcels.map((p) => (
+                <li key={p.txIndex} className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-2">
+                  <span className="font-mono text-xs text-text-primary">#{p.txIndex}</span>
+                  {p.owner && <span className="ml-2 text-xs text-text-secondary">{creatorLabel(p.owner)}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
           {data.parcelCount > data.parcels.length && (
             <p className="mt-4 text-sm text-text-secondary">
               Showing {data.parcels.length} of {formatNumber(data.parcelCount)}.
@@ -395,9 +405,9 @@ function ExperiencesPanel({ data }: { data: BlockPageData }) {
 }
 
 /**
- * The latest 30 Living Block events, or null to keep today's build list: flag
- * off, migration not applied, no events yet, or any read error. Never throws,
- * so the event store can never take the block page down.
+ * The latest 30 Living Block events, or null when the event store is off, not
+ * migrated, empty, or unreadable. Never throws, so the event store can never
+ * take the block page down.
  */
 async function latestEvents(height: number): Promise<{ events: PublicBlockEvent[]; readAt: number } | null> {
   try {
@@ -408,21 +418,16 @@ async function latestEvents(height: number): Promise<{ events: PublicBlockEvent[
   }
 }
 
-function dayOf(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
-}
-
 /** "Oct 31", UTC. */
 function shortDay(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
 /**
- * Activity, under the cards: the event feed when the event store has events;
- * else what the record holds ("Built here · N objects · last change <date>"
- * and the build list); else one empty state. While the deed cannot be checked
- * on Bitcoin, a calm note says the deed checks are paused (never for a
- * disputed deed).
+ * Activity, under the cards: signed Living Block events only, or one empty
+ * state when the event store is off or has no events yet (builds live in the
+ * World tab). While the deed cannot be checked on Bitcoin, a calm note says
+ * the deed checks are paused (never for a disputed deed).
  */
 function ActivitySection({
   data,
@@ -433,7 +438,6 @@ function ActivitySection({
   events: { events: PublicBlockEvent[]; readAt: number } | null;
   status: DeedStatus | null;
 }) {
-  const builds = [...data.objects].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const lastVerifiedAt = data.ownership.availability?.lastVerifiedAt ?? null;
   return (
     <section className="mt-10" data-testid="block-activity">
@@ -460,44 +464,10 @@ function ActivitySection({
             Each entry is chained to the one before it and links to a proof you can check yourself.
           </p>
         </>
-      ) : builds.length === 0 ? (
+      ) : (
         <EmptyState icon={<Inbox size={18} strokeWidth={1.75} aria-hidden="true" />} title="Nothing has happened here yet" testId="activity-empty">
           Builds, guardian answers and changes of hands will show up here. Signed events carry a proof.
         </EmptyState>
-      ) : (
-        <>
-          <p className="mb-3 text-[14px] text-text-2" data-testid="built-here">
-            Built here · {formatNumber(data.objectCount)} object{data.objectCount === 1 ? '' : 's'} · last change{' '}
-            {dayOf(builds[0].createdAt)}
-          </p>
-          <ol className="divide-y divide-line-1 rounded-[20px] border border-line-1 bg-surface-1">
-            {builds.map((o) => (
-              <li key={o.id} className="flex flex-wrap items-baseline justify-between gap-2 px-5 py-3">
-                <span className="text-[14.5px] text-text-1">
-                  {o.name || 'Untitled'} <span className="text-text-2">· {o.objectType}</span>
-                </span>
-                <span className="text-[12.5px] text-text-3">
-                  <CreatorTag creator={o.creator} prefix="by" /> · {dayOf(o.createdAt)}
-                </span>
-              </li>
-            ))}
-          </ol>
-          {data.objectCount > builds.length && (
-            <p className="mt-3 text-sm text-text-secondary">
-              Showing {builds.length} of {formatNumber(data.objectCount)}.{' '}
-              <Link
-                href={`/world/${data.height}`}
-                className="inline-flex min-h-[44px] items-center text-accent-cyan hover:underline"
-              >
-                See them all in the world
-              </Link>
-              .
-            </p>
-          )}
-          <p className="mt-4 text-xs text-text-secondary">
-            Attribution is permanent: it records who built each object, not who owns the block today.
-          </p>
-        </>
       )}
     </section>
   );
@@ -570,6 +540,9 @@ export default async function BlockPage({ params }: { params: Promise<{ height: 
     ? { name: shown.name, ...guardianDisplayState(guardianCardState(shown, now), status?.key ?? null, shown, now) }
     : null;
 
+  // A holder variant only for a block with a holder; the client gets the two fields the holder rule reads.
+  const claimed = displayOwner(data.ownership) !== null;
+  const owner = { onChainOwner: data.ownership.onChainOwner, registeredOwner: data.ownership.registeredOwner };
   // Order by markup, not CSS: a shown guardian leads; with none, the deed does.
   const guardianFirst = guardianView.guardian !== null || guardianView.degraded;
   const guardianProps = {
@@ -578,10 +551,8 @@ export default async function BlockPage({ params }: { params: Promise<{ height: 
     events: events?.events ?? null,
     now: events?.readAt ?? now,
     deedKey: status?.key ?? null,
+    owner,
   };
-  // A holder variant only for a block with a holder; the client gets the two fields the holder rule reads.
-  const claimed = displayOwner(data.ownership) !== null;
-  const owner = { onChainOwner: data.ownership.onChainOwner, registeredOwner: data.ownership.registeredOwner };
   const guardianCard =
     claimed && !guardianView.degraded ? (
       <HolderSwitch key="guardian" slot="guardian" owner={owner} holder={<GuardianCard {...guardianProps} holder />}>
@@ -639,8 +610,8 @@ export default async function BlockPage({ params }: { params: Promise<{ height: 
 
       <Hero data={data} status={status} guardian={guardianState} guardianDegraded={guardianView.degraded} now={now} />
 
-      {/* ── Guardian, Deed, Build (three columns from 1200 px), then Activity ── */}
-      <div className="mt-6 grid gap-[14px] md:mt-8 md:gap-5 min-[1200px]:grid-cols-3" data-testid="block-cards">
+      {/* ── Guardian, Deed, Build (two columns from 840 px, three from 1200 px), then Activity ── */}
+      <div className="mt-6 grid gap-[14px] md:mt-8 md:gap-5 min-[840px]:grid-cols-2 min-[1200px]:grid-cols-3" data-testid="block-cards">
         {cards}
         {buildCard}
       </div>
@@ -651,12 +622,12 @@ export default async function BlockPage({ params }: { params: Promise<{ height: 
       <div className="mt-10 px-1 md:px-0">
         <BlockTabs
           tabs={[
-            { id: 'world', label: 'World', count: data.objectCount },
+            { id: 'world', label: 'World', count: data.objectCount + data.parcelCount },
             { id: 'experiences', label: 'Experiences', count: data.experienceCount },
             { id: 'facts', label: 'Block facts' },
           ]}
           panels={{
-            world: <WorldPanel data={data} listBuilds={events !== null} />,
+            world: <WorldPanel data={data} />,
             experiences: <ExperiencesPanel data={data} />,
             facts: <BlockFactsPanel data={data} />,
           }}
