@@ -78,4 +78,17 @@ describe('the WebGL 2 check before the scene', () => {
     const lineStart = view.lastIndexOf('{', view.lastIndexOf('<div', at));
     expect(view.slice(lineStart, at)).toContain("scene === 'none'");
   });
+
+  it('wires context-loss fallback with retry cap, mobile GPU relief, and the showcase geometry gate', () => {
+    expect(view).toContain('attachContextLossHandler(gl.domElement, onContextLost)');
+    expect(view).toContain("reason={scene === 'lost' ? 'lost' : 'unsupported'}");
+    expect(view).toContain("onRetry={scene === 'lost' && contextLosses < MAX_CONTEXT_LOSSES ? retryScene : undefined}");
+    expect(view).toContain('const [mobileGpu] = useState(deviceIsMobileGpu);');
+    expect(view).toContain('dpr={mobileGpu ? PHONE_CANVAS_DPR : deviceCanvasDpr()}');
+    expect(view).toContain('antialias: !mobileGpu');
+    expect(view).toContain('shadow-mapSize-width={mobileGpu ? 1024 : 4096} shadow-mapSize-height={mobileGpu ? 1024 : 4096}');
+    expect(PV).toContain('const SHOWCASE_MAX_PARCELS = 2000;');
+    expect(view).toContain('parcels.length > SHOWCASE_MAX_PARCELS');
+    expect(view).toContain('parcels.length <= SHOWCASE_MAX_PARCELS && <ShowcaseCityRenderer');
+  });
 });

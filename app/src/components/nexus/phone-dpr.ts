@@ -25,6 +25,13 @@ export function isPhoneClass(h: PhoneHints): boolean {
   return h.touch && h.viewportWidth < 768;
 }
 
+/** Phones, tablets, and foldables whose mobile-class GPU needs lighter shadow/AA/DPR budgets. */
+export function isMobileGpu(h: PhoneHints): boolean {
+  if (isPhoneClass(h)) return true;
+  if (/Android|iPhone|iPad|iPod/i.test(h.userAgent)) return true;
+  return h.touch && h.viewportWidth < 1100;
+}
+
 /** One of two shared arrays, so the Canvas prop keeps its reference across renders. */
 export function canvasDpr(h: PhoneHints): [number, number] {
   return isPhoneClass(h) ? PHONE_CANVAS_DPR : DEFAULT_CANVAS_DPR;
@@ -37,4 +44,13 @@ export function deviceCanvasDpr(): [number, number] {
   if (typeof window === 'undefined') return DEFAULT_CANVAS_DPR;
   if (!cached) cached = canvasDpr(readPhoneHints());
   return cached;
+}
+
+let cachedMobileGpu: boolean | null = null;
+
+/** Whether this device has a mobile-class GPU: read on the first call in a browser, then kept. */
+export function deviceIsMobileGpu(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (cachedMobileGpu === null) cachedMobileGpu = isMobileGpu(readPhoneHints());
+  return cachedMobileGpu;
 }
