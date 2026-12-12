@@ -88,7 +88,7 @@ export default function Hero({
       </div>
 
       <div className="-mx-4 md:mx-auto md:w-full md:max-w-[576px] min-[840px]:mx-0" data-testid="hero-art">
-        <BlockArt src={bitmapThumbnailUrl(height)} alt={`${height}.bitmap, the block's artwork`}>
+        <BlockArt src={bitmapThumbnailUrl(height)} alt={`${height}.bitmap, the block's artwork`} height={height}>
           {data.chain && (
             <span
               className="inline-flex min-h-[26px] items-center gap-1.5 rounded-full border border-line-2 bg-bg-primary/90 px-2.5 text-[12px] text-text-1 tabular-nums"
@@ -100,6 +100,11 @@ export default function Hero({
           )}
         </BlockArt>
       </div>
+
+      <div
+        data-parcel-panel-slot=""
+        className="empty:hidden min-[840px]:col-start-2 -mx-4 md:mx-auto md:w-full md:max-w-[576px] min-[840px]:mx-0"
+      />
     </section>
   );
 }
