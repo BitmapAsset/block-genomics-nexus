@@ -9,6 +9,8 @@ import path from 'path';
 import * as React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import WorldHud, { type WorldHudProps } from '@/components/nexus/hud/WorldHud';
+import { HINT_STORAGE_KEY } from '@/components/nexus/hud/OnboardingHint';
+import GameHUD from '@/components/nexus/GameHUD';
 import { createTelemetry } from '@/components/nexus/hud/telemetry';
 import { worldScaleChip } from '@/components/nexus/hud/scale';
 
@@ -237,5 +239,128 @@ describe('a neutral HUD', () => {
       for (const s of styles) expect(s).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);
       expect(src).not.toMatch(/bg-bitcoin|primaryButton/);
     }
+  });
+});
+
+describe('hotkeys, desktop keycaps, and GameHUD separation', () => {
+  beforeEach(() => {
+    window.sessionStorage.setItem(HINT_STORAGE_KEY, '1');
+  });
+
+  it('renders 1, 2, 3, T keycap badges on desktop only', () => {
+    const { container, rerender } = render(<WorldHud {...props({ phone: false, viewMode: 'flyover' })} />);
+    const desktopBadges = Array.from(container.querySelectorAll('kbd')).map((k) => k.textContent);
+    expect(desktopBadges).toEqual(['1', '2', '3', 'T']);
+
+    rerender(<WorldHud {...props({ phone: true, viewMode: 'flyover' })} />);
+    expect(container.querySelectorAll('kbd').length).toBe(0);
+  });
+
+  it('routes 1, 2, 3, T, ?, and H hotkeys to the right callbacks', () => {
+    const p = props({ viewMode: 'flyover', autoTour: true, phone: false });
+    const { rerender } = render(<WorldHud {...p} />);
+
+    fireEvent.keyDown(window, { code: 'Digit1', key: '1' });
+    expect(p.onViewMode).toHaveBeenLastCalledWith('flyover');
+
+    fireEvent.keyDown(window, { code: 'Digit2', key: '2' });
+    expect(p.onViewMode).toHaveBeenLastCalledWith('street');
+
+    fireEvent.keyDown(window, { code: 'Digit3', key: '3' });
+    expect(p.onViewMode).toHaveBeenLastCalledWith('isometric');
+
+    rerender(<WorldHud {...p} viewMode="isometric" />);
+    fireEvent.keyDown(window, { code: 'Digit3', key: '3' });
+    expect(p.onViewMode).toHaveBeenLastCalledWith('heights');
+
+    rerender(<WorldHud {...p} viewMode="heights" />);
+    fireEvent.keyDown(window, { code: 'Digit3', key: '3' });
+    expect(p.onViewMode).toHaveBeenLastCalledWith('dna');
+
+    rerender(<WorldHud {...p} viewMode="dna" />);
+    fireEvent.keyDown(window, { code: 'Digit3', key: '3' });
+    expect(p.onViewMode).toHaveBeenLastCalledWith('flat');
+
+    rerender(<WorldHud {...p} viewMode="flat" />);
+    fireEvent.keyDown(window, { code: 'Digit3', key: '3' });
+    expect(p.onViewMode).toHaveBeenLastCalledWith('isometric');
+
+    fireEvent.keyDown(window, { code: 'KeyT', key: 't' });
+    expect(p.onAutoTour).toHaveBeenLastCalledWith(false);
+
+    fireEvent.keyDown(window, { code: 'Slash', key: '?', shiftKey: true });
+    expect(screen.getByTestId('world-controls-legend')).toBeTruthy();
+    fireEvent.keyDown(window, { code: 'KeyH', key: 'h' });
+    expect(screen.queryByTestId('world-controls-legend')).toBeNull();
+  });
+
+  it('ignores 2 (Walk) hotkey on phones', () => {
+    const p = props({ phone: true, viewMode: 'flyover' });
+    render(<WorldHud {...p} />);
+    fireEvent.keyDown(window, { code: 'Digit2', key: '2' });
+    expect(p.onViewMode).not.toHaveBeenCalled();
+  });
+
+  it('GameHUD drops #00cc44, uses #FFB84D and #38E8FF, and does not share a corner with WorldHud', () => {
+    const gameHudSrc = fs.readFileSync(
+      path.join(__dirname, '../../src/components/nexus/GameHUD.tsx'),
+      'utf8',
+    );
+    expect(gameHudSrc.toLowerCase()).not.toContain('#00cc44');
+    expect(gameHudSrc.toLowerCase()).not.toContain('#64c8ff');
+    expect(gameHudSrc).toContain('#FFB84D');
+    expect(gameHudSrc).toContain('#38E8FF');
+
+    const { container } = render(
+      <div>
+        <WorldHud {...props({ viewMode: 'street' })} />
+        <GameHUD
+          blockHeight={840000}
+          walletAddress="player-1"
+          gameState={{
+            score: 120,
+            xp: 250,
+            level: 2,
+            coins: 40,
+            questProgress: JSON.stringify({ q1: { step: 1, completed: false } }),
+            inventory: JSON.stringify(['item-1']),
+          }}
+          quests={[
+            {
+              id: 'q1',
+              name: 'District walk',
+              steps: [
+                { type: 'visit', target: 'plaza', count: 1 },
+                { type: 'collect', target: 'coin', count: 3 },
+              ],
+            },
+          ]}
+          newAchievements={[]}
+          onDismissAchievement={jest.fn()}
+        />
+      </div>,
+    );
+
+    const worldColumn = container.querySelector('[data-testid="world-hud"] > div') as HTMLElement;
+    const gameStats = screen.getByTestId('game-hud-top-right');
+    const gameInventory = screen.getByTestId('game-hud-inventory');
+    const worldHints = screen.getByTestId('world-hints');
+    const controlsTriggerWrap = screen.getByTestId('world-controls-trigger').parentElement as HTMLElement;
+
+    // WorldHud controls occupy top-left; GameHUD stats & quests occupy top-right.
+    expect(worldColumn.className).toContain('left-3');
+    expect(worldColumn.className).toContain('top-16');
+    expect(gameStats.className).toContain('top-[108px]');
+    expect(gameStats.className).toContain('right-3');
+    expect(gameStats.className).not.toContain('left-');
+
+    // GameHUD inventory sits above WorldHud's bottom hints.
+    expect(gameInventory.className).toContain('bottom-[124px]');
+    expect(worldHints.className).toContain('bottom-[calc(76px+env(safe-area-inset-bottom))]');
+
+    // Controls trigger sits at bottom-right, clear of top-right GameHUD.
+    expect(controlsTriggerWrap.className).toContain('right-3');
+    expect(controlsTriggerWrap.className).toContain('bottom-');
+    expect(controlsTriggerWrap.className).not.toContain('top-');
   });
 });
