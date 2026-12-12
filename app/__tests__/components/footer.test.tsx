@@ -60,3 +60,22 @@ describe('Footer', () => {
     expect(src).not.toContain('animate-pulse');
   });
 });
+
+describe('LandingFooter', () => {
+  // The landing page has its own footer. It showed a fixed "Status: Online" row
+  // with a pulsing dot that checked nothing; the counters next to it are real.
+  const src = fs.readFileSync(
+    path.join(__dirname, '../../src/components/landing/LandingFooter.tsx'),
+    'utf8',
+  );
+
+  it('has no fixed "Online" status row', () => {
+    expect(src).not.toMatch(/>\s*Status\s*</);
+    expect(src).not.toMatch(/\bOnline\b/);
+  });
+
+  it('keeps the live network counters', () => {
+    expect(src).toContain('stats.verifiedAgents');
+    expect(src).toContain('stats.blocksVerified');
+  });
+});
