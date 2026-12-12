@@ -116,7 +116,7 @@ export interface ParcelFocusCardProps {
   inSlot?: boolean;
   containerRef: RefObject<HTMLDivElement | null>;
   worldLinkRef: RefObject<HTMLAnchorElement | null>;
-  onSelect: (index: number) => void;
+  onSelect: (index: number, fromFinder?: boolean) => void;
   onClose: () => void;
   onCloseFinder: () => void;
 }
@@ -206,7 +206,7 @@ export default function ParcelFocusCard({
       }
       setJumpError(null);
       setJumpInput('');
-      onSelect(parsed);
+      onSelect(parsed, true);
       onCloseFinder();
     },
     [grid.count, jumpInput, onCloseFinder, onSelect],
@@ -214,7 +214,7 @@ export default function ParcelFocusCard({
 
   const handleJumpCoinbase = useCallback(() => {
     setJumpError(null);
-    onSelect(COINBASE_INDEX);
+    onSelect(COINBASE_INDEX, true);
     onCloseFinder();
   }, [onCloseFinder, onSelect]);
 
@@ -234,7 +234,7 @@ export default function ParcelFocusCard({
       if (raw === undefined) return;
       const idx = Number.parseInt(raw, 10);
       if (Number.isInteger(idx) && idx >= 0 && idx < grid.count) {
-        onSelect(idx);
+        onSelect(idx, true);
         onCloseFinder();
       }
     },
@@ -259,10 +259,6 @@ export default function ParcelFocusCard({
     <div
       ref={containerRef}
       className={`${inSlot ? '' : 'mt-3 '}space-y-3 px-4 md:px-0`}
-      style={{
-        scrollMarginTop: '80px',
-        scrollMarginBottom: 'calc(152px + env(safe-area-inset-bottom))',
-      }}
       data-testid="parcel-panel"
     >
       {pinned !== null && (

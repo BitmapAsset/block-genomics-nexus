@@ -207,9 +207,9 @@ const originalPointerEvent = window.PointerEvent;
 const originalDevicePixelRatio = window.devicePixelRatio;
 const originalInnerHeight = window.innerHeight;
 const originalInnerWidth = window.innerWidth;
+const originalScrollY = window.scrollY;
+const originalScrollTo = window.scrollTo;
 const originalGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
-const originalScrollIntoView: typeof HTMLElement.prototype.scrollIntoView | undefined =
-  HTMLElement.prototype.scrollIntoView;
 
 let canvasMock: Canvas2DMock;
 let fetchMock: jest.Mock;
@@ -241,6 +241,8 @@ beforeEach(() => {
   delete process.env.NEXT_PUBLIC_PARCEL_HOVER;
   window.history.replaceState(null, '', `/block/${HEIGHT}`);
   setReducedMotion(false);
+  Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 0 });
+  Object.defineProperty(window, 'scrollTo', { configurable: true, writable: true, value: jest.fn() });
 
   canvasMock = makeCanvasMock();
   HTMLCanvasElement.prototype.getContext = jest.fn(() => canvasMock) as unknown as typeof HTMLCanvasElement.prototype.getContext;
@@ -265,11 +267,8 @@ afterEach(() => {
   Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: originalDevicePixelRatio });
   Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: originalInnerHeight });
   Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth });
-  if (typeof originalScrollIntoView === 'function') {
-    HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
-  } else {
-    delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-  }
+  Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: originalScrollY });
+  Object.defineProperty(window, 'scrollTo', { configurable: true, writable: true, value: originalScrollTo });
   globalThis.fetch = originalFetch;
   delete (window as { requestIdleCallback?: unknown }).requestIdleCallback;
   delete (window as { cancelIdleCallback?: unknown }).cancelIdleCallback;
@@ -298,50 +297,111 @@ async function mountReadyHero(box?: { left: number; top: number; width: number; 
   return { ...rendered, overlay };
 }
 
-function mockPanelViewport(
-  rect: { top: number; bottom: number; left?: number; width?: number },
-  viewport: { width?: number; height: number },
-): jest.Mock {
-  const scrollIntoViewMock = jest.fn();
-  HTMLElement.prototype.scrollIntoView = scrollIntoViewMock;
+interface ScrollLayoutConfig {
+  viewport: { width: number; height: number };
+  art: { left?: number; top: number; size: number };
+  card: { top: number; height: number };
+  finder?: { top: number; height: number };
+  initialScrollY?: number;
+}
 
+function mockScrollLayout(overlay: HTMLElement, config: ScrollLayoutConfig) {
+  let currentScrollY = config.initialScrollY ?? 0;
+
+  const setScrollY = (y: number) => {
+    currentScrollY = y;
+    Object.defineProperty(window, 'scrollY', {
+      configurable: true,
+      writable: true,
+      value: currentScrollY,
+    });
+  };
+  setScrollY(currentScrollY);
+
+  Object.defineProperty(window, 'innerWidth', {
+    configurable: true,
+    writable: true,
+    value: config.viewport.width,
+  });
   Object.defineProperty(window, 'innerHeight', {
     configurable: true,
     writable: true,
-    value: viewport.height,
+    value: config.viewport.height,
   });
-  if (viewport.width !== undefined) {
-    Object.defineProperty(window, 'innerWidth', {
-      configurable: true,
-      writable: true,
-      value: viewport.width,
-    });
-  }
 
-  const left = rect.left ?? 0;
-  const width = rect.width ?? (viewport.width ?? window.innerWidth);
-  const height = rect.bottom - rect.top;
+  const scrollToMock = jest.fn((arg?: ScrollToOptions | number, y?: number) => {
+    if (typeof arg === 'number') {
+      setScrollY(typeof y === 'number' ? y : currentScrollY);
+    } else if (arg && typeof arg.top === 'number') {
+      setScrollY(arg.top);
+    }
+  });
+  Object.defineProperty(window, 'scrollTo', {
+    configurable: true,
+    writable: true,
+    value: scrollToMock,
+  });
+
+  const artLeft = config.art.left ?? 0;
+  const makeRect = (left: number, pageTop: number, width: number, height: number): DOMRect => {
+    const top = pageTop - currentScrollY;
+    return {
+      x: left,
+      y: top,
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
+      width,
+      height,
+      toJSON: () => ({}),
+    };
+  };
+
+  jest.spyOn(overlay, 'getBoundingClientRect').mockImplementation(() =>
+    makeRect(artLeft, config.art.top, config.art.size, config.art.size),
+  );
 
   jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement,
   ) {
     if (this.getAttribute('data-testid') === 'parcel-panel') {
-      return {
-        x: left,
-        y: rect.top,
-        left,
-        top: rect.top,
-        right: left + width,
-        bottom: rect.bottom,
-        width,
-        height,
-        toJSON: () => ({}),
-      };
+      const hasFinder = Boolean(this.querySelector('[data-testid="parcel-finder"]'));
+      const hasCard = Boolean(this.querySelector('[data-testid="parcel-focus-card"]'));
+      const finderBox = config.finder ?? { top: config.card.top, height: 480 };
+      if (hasFinder && hasCard) {
+        return makeRect(
+          artLeft,
+          config.card.top,
+          config.art.size,
+          config.card.height + 12 + finderBox.height,
+        );
+      }
+      if (hasFinder) {
+        return makeRect(artLeft, finderBox.top, config.art.size, finderBox.height);
+      }
+      return makeRect(artLeft, config.card.top, config.art.size, config.card.height);
     }
     return originalGetBoundingClientRect.call(this);
   });
 
-  return scrollIntoViewMock;
+  return {
+    scrollToMock,
+    getScrollY: () => currentScrollY,
+    setScrollY,
+    artViewportBox: () => ({
+      left: artLeft,
+      top: config.art.top - currentScrollY,
+      width: config.art.size,
+      height: config.art.size,
+    }),
+    tileViewportRect: (index: number) => {
+      const r = rectOf(GRID, index)!;
+      const top = config.art.top + (r.y0 / GRID.artSizePx) * config.art.size - currentScrollY;
+      const bottom = config.art.top + (r.y1 / GRID.artSizePx) * config.art.size - currentScrollY;
+      return { top, bottom };
+    },
+  };
 }
 
 describe('BlockArt flag off', () => {
@@ -670,7 +730,7 @@ describe('ParcelOverlay interactions', () => {
   });
 });
 
-describe('ParcelOverlay hero slot portal & scrollIntoView', () => {
+describe('ParcelOverlay hero slot portal & computed scroll', () => {
   it('portals the panel into [data-parcel-panel-slot] when present and renders in place without a slot', async () => {
     const heroRun = await mountReadyHero();
     const slot = heroRun.container.querySelector('[data-parcel-panel-slot]')!;
@@ -730,59 +790,151 @@ describe('ParcelOverlay hero slot portal & scrollIntoView', () => {
     expect(slot.childNodes).toHaveLength(0);
   });
 
-  it('pin calls scrollIntoView once with block nearest when outside viewport, not on Prev/Next or clear', async () => {
+  it('desktop 1280x900 pin uses 16 px bottom clearance via window.scrollTo, skips Prev/Next when inside, and skips clear', async () => {
     const { overlay } = await mountReadyHero();
-    const scrollIntoViewMock = mockPanelViewport(
-      { top: 862, bottom: 1020 },
-      { width: 360, height: 800 },
-    );
+    const layout = mockScrollLayout(overlay, {
+      viewport: { width: 1280, height: 900 },
+      art: { top: 182, size: 576 },
+      card: { top: 770, height: 190 },
+      initialScrollY: 0,
+    });
 
-    fireEvent.click(overlay, clientPointForParcel(1));
-    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
-    expect(scrollIntoViewMock).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' });
+    fireEvent.click(overlay, clientPointForParcel(1, layout.artViewportBox()));
+    expect(layout.scrollToMock).toHaveBeenCalledTimes(1);
+    expect(layout.scrollToMock).toHaveBeenCalledWith({ top: 76, behavior: 'smooth' });
+    expect(layout.artViewportBox().top).toBe(106);
 
-    // Prev and Next while already open do not scroll again.
+    const panel = screen.getByTestId('parcel-panel');
+    expect(panel.style.scrollMarginTop).toBe('');
+    expect(panel.style.scrollMarginBottom).toBe('');
+
+    // Prev and Next while the group is inside the window do not scroll again.
     fireEvent.click(screen.getByTestId('parcel-next'));
     expect(screen.getByTestId('parcel-focus-title').textContent).toBe('Parcel #2');
     fireEvent.click(screen.getByTestId('parcel-prev'));
     expect(screen.getByTestId('parcel-focus-title').textContent).toBe('Parcel #1');
-    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+    expect(layout.scrollToMock).toHaveBeenCalledTimes(1);
 
     // Clearing the pin does not scroll.
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByTestId('parcel-focus-card')).toBeNull();
-    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+    expect(layout.scrollToMock).toHaveBeenCalledTimes(1);
   });
 
-  it('does not call scrollIntoView when the panel is already fully inside the viewport', async () => {
+  it('does not call window.scrollTo when the art + panel group is already inside the clear window', async () => {
     const { overlay } = await mountReadyHero();
-    const scrollIntoViewMock = mockPanelViewport(
-      { top: 200, bottom: 360 },
-      { width: 360, height: 800 },
-    );
+    const layout = mockScrollLayout(overlay, {
+      viewport: { width: 1280, height: 1000 },
+      art: { top: 120, size: 576 },
+      card: { top: 708, height: 190 },
+      initialScrollY: 0,
+    });
 
-    fireEvent.click(overlay, clientPointForParcel(1));
+    fireEvent.click(overlay, clientPointForParcel(1, layout.artViewportBox()));
     expect(screen.getByTestId('parcel-focus-card')).toBeTruthy();
-    expect(scrollIntoViewMock).not.toHaveBeenCalled();
+    expect(layout.scrollToMock).not.toHaveBeenCalled();
   });
 
-  it('uses behavior auto for scrollIntoView under reduced motion and scrolls when finder opens off-screen', async () => {
+  it('applies 152 px phone bottom clearance below 840 px and 16 px at 840 px and wider', async () => {
+    const phoneRun = await mountReadyHero();
+    const phoneLayout = mockScrollLayout(phoneRun.overlay, {
+      viewport: { width: 360, height: 800 },
+      art: { top: 520, size: 360 },
+      card: { top: 892, height: 180 },
+      initialScrollY: 400,
+    });
+
+    fireEvent.click(phoneRun.overlay, clientPointForParcel(1, phoneLayout.artViewportBox()));
+    expect(phoneLayout.scrollToMock).toHaveBeenCalledTimes(1);
+    expect(phoneLayout.scrollToMock).toHaveBeenCalledWith({ top: 424, behavior: 'smooth' });
+    expect(phoneLayout.artViewportBox().top).toBeGreaterThanOrEqual(80);
+    expect(1072 - phoneLayout.getScrollY()).toBeLessThanOrEqual(800 - 152);
+    phoneRun.unmount();
+    jest.restoreAllMocks();
+
+    const wideRun = await mountReadyHero();
+    const wideLayout = mockScrollLayout(wideRun.overlay, {
+      viewport: { width: 840, height: 900 },
+      art: { top: 182, size: 576 },
+      card: { top: 770, height: 190 },
+      initialScrollY: 0,
+    });
+
+    fireEvent.click(wideRun.overlay, clientPointForParcel(1, wideLayout.artViewportBox()));
+    expect(wideLayout.scrollToMock).toHaveBeenCalledTimes(1);
+    expect(wideLayout.scrollToMock).toHaveBeenCalledWith({ top: 76, behavior: 'smooth' });
+  });
+
+  it('uses behavior auto under reduced motion for both pin and finder open', async () => {
     setReducedMotion(true);
     const { overlay } = await mountReadyHero();
-    const scrollIntoViewMock = mockPanelViewport(
-      { top: 862, bottom: 1020 },
-      { width: 360, height: 800 },
-    );
+    const layout = mockScrollLayout(overlay, {
+      viewport: { width: 360, height: 800 },
+      art: { top: 520, size: 360 },
+      card: { top: 892, height: 180 },
+      finder: { top: 892, height: 420 },
+      initialScrollY: 400,
+    });
 
-    fireEvent.click(overlay, clientPointForParcel(1));
-    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
-    expect(scrollIntoViewMock).toHaveBeenCalledWith({ block: 'nearest', behavior: 'auto' });
+    fireEvent.click(overlay, clientPointForParcel(1, layout.artViewportBox()));
+    expect(layout.scrollToMock).toHaveBeenCalledTimes(1);
+    expect(layout.scrollToMock).toHaveBeenCalledWith({ top: 424, behavior: 'auto' });
 
     // Close, then open finder off-screen: scrolls once with behavior 'auto'.
     fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.click(screen.getByTestId('parcel-finder-toggle'));
     expect(screen.getByTestId('parcel-finder')).toBeTruthy();
-    expect(scrollIntoViewMock).toHaveBeenCalledTimes(2);
-    expect(scrollIntoViewMock).toHaveBeenLastCalledWith({ block: 'nearest', behavior: 'auto' });
+    expect(layout.scrollToMock).toHaveBeenCalledTimes(2);
+    expect(layout.scrollToMock).toHaveBeenLastCalledWith({ top: 664, behavior: 'auto' });
+  });
+
+  it('finder jump and row click close the finder and scroll so the newly pinned tile rect is inside the window', async () => {
+    const { overlay } = await mountReadyHero();
+    const layout = mockScrollLayout(overlay, {
+      viewport: { width: 1280, height: 900 },
+      art: { top: 182, size: 576 },
+      card: { top: 770, height: 190 },
+      finder: { top: 770, height: 510 },
+      initialScrollY: 0,
+    });
+
+    // Open finder: scrolls down so the art and parcel #0 tile move above the screen.
+    fireEvent.click(screen.getByTestId('parcel-finder-toggle'));
+    expect(screen.getByTestId('parcel-finder')).toBeTruthy();
+    expect(layout.scrollToMock).toHaveBeenCalledTimes(1);
+    expect(layout.scrollToMock).toHaveBeenLastCalledWith({ top: 396, behavior: 'smooth' });
+    expect(layout.tileViewportRect(0).top).toBeLessThan(0);
+
+    // Jump to parcel #0: finder closes and window scrolls back up so parcel #0's tile is inside [80, 884].
+    fireEvent.change(screen.getByTestId('parcel-jump-input'), { target: { value: '0' } });
+    fireEvent.click(screen.getByTestId('parcel-jump-submit'));
+    expect(screen.queryByTestId('parcel-finder')).toBeNull();
+    expect(screen.getByTestId('parcel-focus-title').textContent).toBe('Parcel #0');
+    expect(layout.scrollToMock).toHaveBeenCalledTimes(2);
+    expect(layout.scrollToMock).toHaveBeenLastCalledWith({ top: 102, behavior: 'smooth' });
+
+    const tile0After = layout.tileViewportRect(0);
+    expect(tile0After.top).toBeGreaterThanOrEqual(80);
+    expect(tile0After.bottom).toBeLessThanOrEqual(900 - 16);
+
+    // Reopen finder while already pinned, scroll down to browse rows, then pick row #3: still scrolls back up.
+    fireEvent.click(screen.getByTestId('parcel-finder-toggle'));
+    layout.scrollToMock.mockClear();
+    layout.setScrollY(500);
+    expect(layout.tileViewportRect(3).top).toBeLessThan(0);
+
+    const row3 = screen
+      .getByTestId('parcel-finder-list')
+      .querySelector('button[data-parcel-index="3"]') as HTMLButtonElement;
+    fireEvent.click(row3);
+
+    expect(screen.queryByTestId('parcel-finder')).toBeNull();
+    expect(screen.getByTestId('parcel-focus-title').textContent).toBe('Parcel #3');
+    expect(layout.scrollToMock).toHaveBeenCalledTimes(1);
+    expect(layout.scrollToMock).toHaveBeenCalledWith({ top: 102, behavior: 'smooth' });
+
+    const tile3After = layout.tileViewportRect(3);
+    expect(tile3After.top).toBeGreaterThanOrEqual(80);
+    expect(tile3After.bottom).toBeLessThanOrEqual(900 - 16);
   });
 });

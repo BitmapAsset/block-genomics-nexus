@@ -27,6 +27,13 @@ import {
   type ParcelGrid,
 } from '@/lib/parcel-grid';
 import ParcelFocusCard, { ParcelsButton } from './parcel-focus-card';
+import {
+  DESKTOP_BOTTOM_CLEAR_PX,
+  PHONE_BOTTOM_CLEAR_PX,
+  PHONE_LAYOUT_BREAKPOINT_PX,
+  TOP_CLEAR_PX,
+  computePinScroll,
+} from './parcel-scroll';
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'unavailable';
 
@@ -57,9 +64,6 @@ const TAP_MAX_TRAVEL_PX = 8;
 const TAP_MAX_TRAVEL_SQ = TAP_MAX_TRAVEL_PX * TAP_MAX_TRAVEL_PX;
 const TAP_MAX_DURATION_MS = 300;
 const MAX_TILT_DEG = 9;
-const PANEL_TOP_CLEARANCE_PX = 80;
-const PANEL_BOTTOM_PHONE_CLEARANCE_PX = 152;
-const PHONE_BREAKPOINT_PX = 768;
 
 const HOVER_LIFT_TRANSFORM =
   'translate3d(0, -5px, 18px) scale(1.10) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg))';
@@ -91,16 +95,34 @@ function isSaveDataEnabled(): boolean {
   return Boolean((navigator as NavigatorWithConnection).connection?.saveData);
 }
 
-function isPanelFullyInView(panel: HTMLElement): boolean {
-  if (typeof window === 'undefined') return true;
-  const viewH = window.innerHeight;
-  if (!Number.isFinite(viewH) || viewH <= 0) return true;
-  const rect = panel.getBoundingClientRect();
-  const hasBottomBar =
-    (Number.isFinite(window.innerWidth) && window.innerWidth < PHONE_BREAKPOINT_PX) ||
-    Boolean(document.querySelector('[data-testid="phone-dock"]'));
-  const bottomClearance = hasBottomBar ? PANEL_BOTTOM_PHONE_CLEARANCE_PX : 0;
-  return rect.top >= PANEL_TOP_CLEARANCE_PX && rect.bottom <= viewH - bottomClearance;
+function measureSafeAreaBottomPx(): number {
+  if (typeof document === 'undefined' || !document.body || typeof window === 'undefined') return 0;
+  if (typeof window.getComputedStyle !== 'function') return 0;
+  const probe = document.createElement('div');
+  probe.style.position = 'fixed';
+  probe.style.bottom = '0';
+  probe.style.left = '0';
+  probe.style.width = '0';
+  probe.style.height = '0';
+  probe.style.paddingBottom = 'env(safe-area-inset-bottom, 0px)';
+  probe.style.visibility = 'hidden';
+  probe.style.pointerEvents = 'none';
+  document.body.appendChild(probe);
+  try {
+    const px = Number.parseFloat(window.getComputedStyle(probe).paddingBottom);
+    return Number.isFinite(px) && px > 0 ? px : 0;
+  } finally {
+    probe.remove();
+  }
+}
+
+function readBottomClearPx(): number {
+  if (typeof window === 'undefined') return DESKTOP_BOTTOM_CLEAR_PX;
+  const width = window.innerWidth;
+  if (!Number.isFinite(width) || width <= 0 || width >= PHONE_LAYOUT_BREAKPOINT_PX) {
+    return DESKTOP_BOTTOM_CLEAR_PX;
+  }
+  return PHONE_BOTTOM_CLEAR_PX + measureSafeAreaBottomPx();
 }
 
 function escapeCssUrl(src: string): string {
@@ -203,6 +225,7 @@ export default function ParcelOverlay({ height, src }: { height: number; src: st
     pinned: false,
     finder: false,
   });
+  const finderSelectedRef = useRef<boolean>(false);
 
   gridRef.current = grid;
   pinnedRef.current = pinned;
@@ -306,6 +329,7 @@ export default function ParcelOverlay({ height, src }: { height: number; src: st
     setReleasing(null);
     setKbFocused(false);
     setFinderOpen(false);
+    finderSelectedRef.current = false;
     unpinParcel();
   }, [resetTilt, unpinParcel]);
 
@@ -364,6 +388,7 @@ export default function ParcelOverlay({ height, src }: { height: number; src: st
     setRovingIndex(COINBASE_INDEX);
     setKbFocused(false);
     setFinderOpen(false);
+    finderSelectedRef.current = false;
     setResonance(null);
     setAnnouncement('');
 
@@ -408,23 +433,65 @@ export default function ParcelOverlay({ height, src }: { height: number; src: st
     setPanelSlot(slot);
   }, [isUnavailable]);
 
-  // Bring the panel into view once per open when it is not fully visible; never on Prev/Next or clear.
+  // Frame the art + panel group once per open (and after a finder jump/row pick); never on Prev/Next or clear.
   const isPinned = grid !== null && pinned !== null;
   const isFinderVisible = grid !== null && finderOpen;
   useEffect(() => {
     const prev = prevPanelStateRef.current;
     prevPanelStateRef.current = { pinned: isPinned, finder: isFinderVisible };
 
+    const pickedFromFinder =
+      finderSelectedRef.current && prev.finder && !isFinderVisible && isPinned;
+    finderSelectedRef.current = false;
+
     const openedPin = !prev.pinned && isPinned;
     const openedFinder = !prev.finder && isFinderVisible;
-    if (!openedPin && !openedFinder) return;
+    if (!openedPin && !openedFinder && !pickedFromFinder) return;
 
+    if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') return;
+    const stage = stageRef.current;
     const panel = cardRef.current;
-    if (!panel || typeof panel.scrollIntoView !== 'function') return;
+    if (!stage || !panel) return;
 
-    if (!isPanelFullyInView(panel)) {
-      panel.scrollIntoView({
-        block: 'nearest',
+    const viewportHeight = window.innerHeight;
+    if (!Number.isFinite(viewportHeight) || viewportHeight <= 0) return;
+
+    const stageRect = stage.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    if (stageRect.height <= 0 || panelRect.height <= 0) return;
+
+    const scrollY = Number.isFinite(window.scrollY) ? window.scrollY : 0;
+    const artTop = stageRect.top + scrollY;
+    const panelTop = panelRect.top + scrollY;
+    const panelBottom = panelRect.bottom + scrollY;
+
+    let tileTop: number | null = null;
+    let tileBottom: number | null = null;
+    const activeGrid = gridRef.current;
+    const activePinned = pinnedRef.current;
+    if (activeGrid && activePinned !== null) {
+      const r = rectOf(activeGrid, activePinned);
+      if (r && activeGrid.artSizePx > 0) {
+        tileTop = artTop + (r.y0 / activeGrid.artSizePx) * stageRect.height;
+        tileBottom = artTop + (r.y1 / activeGrid.artSizePx) * stageRect.height;
+      }
+    }
+
+    const targetScrollY = computePinScroll({
+      artTop,
+      tileTop,
+      tileBottom,
+      panelTop,
+      panelBottom,
+      viewportHeight,
+      topClear: TOP_CLEAR_PX,
+      bottomClear: readBottomClearPx(),
+      scrollY,
+    });
+
+    if (targetScrollY !== null) {
+      window.scrollTo({
+        top: targetScrollY,
         behavior: reducedMotionRef.current ? 'auto' : 'smooth',
       });
     }
@@ -853,7 +920,10 @@ export default function ParcelOverlay({ height, src }: { height: number; src: st
   }, []);
 
   const handleCardSelect = useCallback(
-    (index: number) => {
+    (index: number, fromFinder = false) => {
+      if (fromFinder) {
+        finderSelectedRef.current = true;
+      }
       setKbFocused(false);
       pinParcel(index);
     },
