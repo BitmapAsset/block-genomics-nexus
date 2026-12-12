@@ -7,6 +7,7 @@ import { Mail, MessageCircle, Wallet } from 'lucide-react';
 import { useGlobalWallet } from '@/context/GlobalWalletContext';
 import { openWalletModal } from '@/lib/open-wallet-modal';
 import type { GuardianChatMode } from '@/lib/guardian-chat';
+import { isHolderWallet, type HolderOwner } from './holder-view';
 
 /**
  * The guardian card's buttons. The chat sheet, its dialog and the chat helper
@@ -69,13 +70,15 @@ export function GuardianAction({ height, name, mode }: { height: number; name: s
 }
 
 /**
- * The no-guardian card's one prompt: connect a wallet, then set the guardian
- * up from the world. Same height either way, so connecting shifts nothing.
+ * The no-guardian card's one prompt: show the world setup link only when the
+ * connected wallet holds this block; otherwise keep the connect prompt. Same
+ * height either way, so connecting shifts nothing.
  */
-export function GuardianHoldPrompt({ height }: { height: number }) {
-  const { isConnected } = useGlobalWallet();
+export function GuardianHoldPrompt({ height, owner = null }: { height: number; owner?: HolderOwner | null }) {
+  const wallet = useGlobalWallet();
+  const isHolder = owner != null && isHolderWallet(wallet, owner);
   const cls = 'inline-flex min-h-[44px] items-center gap-2 text-[14.5px] font-medium text-accent-cyan hover:underline';
-  if (isConnected) {
+  if (isHolder) {
     return (
       <Link href={`/world/${height}`} className={cls} data-testid="guardian-setup">
         Set it up from the world

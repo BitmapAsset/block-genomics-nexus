@@ -4,6 +4,15 @@ import Link from "next/link";
 import { useStats, type StatsData } from "@/hooks/useStats";
 import { PRIMARY_NAV, SECONDARY_NAV } from "@/lib/site-nav";
 
+const DEVELOPER_LINKS: { href: string; label: string; external: boolean; prefetch?: boolean }[] = [
+  { href: "/docs", label: "Developer docs", external: false },
+  { href: "/mcp", label: "MCP server", external: false, prefetch: false },
+  { href: "/openapi.json", label: "OpenAPI spec", external: false, prefetch: false },
+  { href: "https://www.npmjs.com/package/block-genomics-connect", label: "SDK (npm)", external: true },
+  { href: "https://www.npmjs.com/package/block-genomics", label: "CLI (npm)", external: true },
+  { href: "https://github.com/BitmapAsset/block-genomics-nexus", label: "GitHub", external: true },
+];
+
 export default function Footer({ className, initialStats = null }: { className?: string; initialStats?: StatsData | null }) {
   const stats = useStats(undefined, initialStats);
 
@@ -15,14 +24,13 @@ export default function Footer({ className, initialStats = null }: { className?:
           <div className="md:col-span-1">
             <div className="flex items-center mb-3">
               <span
-                className="text-xl font-black tracking-tight"
+                className="text-xl font-black tracking-tight animate-[brandShimmer_4s_ease-in-out_infinite] motion-reduce:animate-none"
                 style={{
                   background: 'linear-gradient(135deg, #00ffcc 0%, #ffffff 30%, #aa44ff 60%, #ff8800 100%)',
                   backgroundSize: '200% 200%',
                   WebkitBackgroundClip: 'text',
                   WebkitTextFillColor: 'transparent',
                   backgroundClip: 'text',
-                  animation: 'brandShimmer 4s ease-in-out infinite',
                   filter: 'drop-shadow(0 0 10px rgba(0,255,204,0.25))',
                 }}
               >
@@ -30,8 +38,7 @@ export default function Footer({ className, initialStats = null }: { className?:
               </span>
             </div>
             <p className="text-xs leading-relaxed mb-3" style={{ color: '#c8d0da' }}>
-              Decentralized Bitcoin block verification through cryptographic
-              genome extraction and trust-scored agents.
+              Every Bitcoin block is land. Prove you hold it, give it a guardian, build on it.
             </p>
             <a
               href="https://x.com/BlockGenomics"
@@ -92,33 +99,27 @@ export default function Footer({ className, initialStats = null }: { className?:
               Developers
             </h3>
             <ul>
-              {[
-                { href: "/docs", label: "Developer docs", external: false },
-                { href: "/mcp", label: "MCP server", external: false },
-                { href: "/openapi.json", label: "OpenAPI spec", external: false },
-                { href: "https://www.npmjs.com/package/block-genomics-connect", label: "SDK (npm)", external: true },
-                { href: "https://www.npmjs.com/package/block-genomics", label: "CLI (npm)", external: true },
-                { href: "https://github.com/BitmapAsset/block-genomics-nexus", label: "GitHub", external: true },
-              ].map((link) => (
+              {DEVELOPER_LINKS.map((link) => (
                 <li key={link.href}>
                   {link.external ? (
                     <a
                       href={link.href}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex min-h-[44px] min-w-[44px] items-center text-sm transition-colors hover:text-white"
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center text-sm transition-colors hover:text-white motion-reduce:transition-none"
                       style={{ color: '#c8d0da' }}
                     >
                       {link.label} ↗
                     </a>
                   ) : (
-                    <a
+                    <Link
                       href={link.href}
-                      className="inline-flex min-h-[44px] min-w-[44px] items-center text-sm transition-colors hover:text-white"
+                      prefetch={link.prefetch}
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center text-sm transition-colors hover:text-white motion-reduce:transition-none"
                       style={{ color: '#c8d0da' }}
                     >
                       {link.label}
-                    </a>
+                    </Link>
                   )}
                 </li>
               ))}
@@ -131,13 +132,6 @@ export default function Footer({ className, initialStats = null }: { className?:
               Network
             </h3>
             <div className="rounded-lg p-3 space-y-2" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
-              <div className="flex items-center justify-between">
-                <span className="text-xs" style={{ color: '#c8d0da' }}>Status</span>
-                <span className="flex items-center gap-1.5 text-xs" style={{ color: '#4ade80' }}>
-                  <span className="h-1.5 w-1.5 rounded-full animate-pulse" style={{ background: '#4ade80' }} />
-                  Online
-                </span>
-              </div>
               <div className="flex items-center justify-between">
                 <span className="text-xs" style={{ color: '#c8d0da' }}>Agents</span>
                 <span className="text-xs" style={{ color: '#e2e8f0' }}>{stats ? stats.verifiedAgents.toLocaleString() : '—'}</span>

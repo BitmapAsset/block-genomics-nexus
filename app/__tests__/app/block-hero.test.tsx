@@ -23,6 +23,7 @@ jest.mock('@/app/(site)/block/[height]/deed-recheck', () => ({
 
 import Hero from '@/app/(site)/block/[height]/hero';
 import BlockArt from '@/app/(site)/block/[height]/block-art';
+import BlockLoading from '@/app/(site)/block/[height]/loading';
 import { deedStatus } from '@/app/(site)/block/[height]/deed-status';
 import type { BlockOwnership, BlockPageData } from '@/lib/blockPageData';
 
@@ -193,6 +194,60 @@ describe('hero, server HTML', () => {
     expect(hero(data())).not.toContain('data-testid="deed-recheck"');
     const html = hero(data({ claimed: true, ownership: { ...unreachable(null), checkPending: true } }));
     expect(html).toContain('data-testid="deed-recheck"');
+  });
+
+  it('identity block, chips and primary CTA precede the art in DOM order', () => {
+    const g = { name: 'Atlas', label: 'Answers chat', tone: 'ok' as const, key: 'answers-chat' };
+    const html = hero(data(), g);
+    const artIdx = html.indexOf('data-testid="hero-art"');
+    const imgIdx = html.indexOf('<img');
+    expect(artIdx).toBeGreaterThan(-1);
+    expect(imgIdx).toBeGreaterThan(artIdx);
+    for (const marker of [
+      'data-testid="hero-identity"',
+      'data-testid="hero-eyebrow"',
+      '<h1',
+      'data-testid="deed-chip"',
+      'data-testid="guardian-chip"',
+      'data-primary',
+    ]) {
+      const idx = html.indexOf(marker);
+      expect(idx).toBeGreaterThan(-1);
+      expect(idx).toBeLessThan(artIdx);
+    }
+
+    const d = data();
+    const { container } = render(<Hero data={d} status={null} guardian={g} guardianDegraded={false} now={NOW} />);
+    const identity = container.querySelector('[data-testid="hero-identity"]');
+    const art = container.querySelector('[data-testid="hero-art"]');
+    const primary = container.querySelector('[data-primary]');
+    const img = container.querySelector('img');
+    expect(identity && art && primary && img).toBeTruthy();
+    expect(identity!.compareDocumentPosition(art!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(primary!.compareDocumentPosition(img!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  });
+
+  it('the art keeps fetchPriority="high"', () => {
+    const html = hero(data());
+    const img = html.match(/<img[^>]*>/)?.[0] ?? '';
+    expect(img).toMatch(/fetchpriority="high"/i);
+  });
+
+  it('hero and loading skeleton switch to two columns at 840 px and keep identity before art', () => {
+    const heroHtml = hero(data());
+    expect(heroHtml).toContain('min-[840px]:grid-cols-');
+    expect(heroHtml).toContain('min-[1200px]:grid-cols-[minmax(0,1fr)_576px]');
+
+    const loadingHtml = renderToStaticMarkup(<BlockLoading />);
+    expect(loadingHtml).toContain('min-[840px]:grid-cols-');
+    expect(loadingHtml).toContain('min-[1200px]:grid-cols-[minmax(0,1fr)_576px]');
+    expect(loadingHtml).toContain('min-[840px]:grid-cols-2');
+    expect(loadingHtml).toContain('min-[1200px]:grid-cols-3');
+    const loadingHeroStart = loadingHtml.indexOf('data-testid="block-loading-hero"');
+    const textColIdx = loadingHtml.indexOf('min-w-0', loadingHeroStart);
+    const artBoxIdx = loadingHtml.indexOf('aspect-square', loadingHeroStart);
+    expect(textColIdx).toBeGreaterThan(loadingHeroStart);
+    expect(artBoxIdx).toBeGreaterThan(textColIdx);
   });
 });
 

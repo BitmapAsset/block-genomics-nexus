@@ -293,6 +293,17 @@ describe('the hero and the visitors', () => {
     const { container } = render(await page());
     for (const s of HOLDER_STRINGS) expect(container.innerHTML).not.toContain(s);
     expect(container.querySelector('[data-holder-slot]')).toBeNull();
+    expect(container.querySelector('[data-testid="guardian-setup"]')).toBeNull();
+    expect(container.querySelector('[data-testid="guardian-connect"]')).not.toBeNull();
+    oneOrange(container);
+  });
+
+  it('no guardian on a claimed block: a connected non-holder sees the connect prompt, not the setup link', async () => {
+    as(OTHER);
+    const { container } = render(await page());
+    expect(caption(card(container, 'guardian-card'))).toBe('Guardian');
+    expect(container.querySelector('[data-testid="guardian-setup"]')).toBeNull();
+    expect(container.querySelector('[data-testid="guardian-connect"]')).not.toBeNull();
     oneOrange(container);
   });
 });

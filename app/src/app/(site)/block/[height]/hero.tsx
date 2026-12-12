@@ -13,12 +13,13 @@ import type { DeedStatus } from './deed-status';
 import { deedChipView, guardianChipView, identityFacts, scaleChipText } from './hero-chips';
 
 /**
- * The block page's hero (bg98a item 4): the artwork, who and what this block
- * is, its deed and guardian chips, and the page's one main action, Enter the
- * block (the only element with `data-primary`), with Share beside it.
+ * The block page's hero (bg98a item 4): who and what this block is, its deed
+ * and guardian chips, the page's one main action, Enter the block (the only
+ * element with `data-primary`), with Share beside it, and the artwork.
  *
- * The art comes first in the markup (it leads on a phone); from 1200 px the
- * grid puts it on the right of the text.
+ * Identity, chips and the primary action come first in the markup so they sit
+ * above the art on phones (<840 px); from 840 px the grid puts text on the
+ * left and the art on the right (widening the art track to 576 px at 1200 px).
  */
 export default function Hero({
   data,
@@ -42,33 +43,19 @@ export default function Hero({
 
   return (
     <section
-      className="mt-4 grid gap-6 md:rounded-[28px] md:border md:border-line-1 md:bg-gradient-to-br md:from-white/[0.035] md:to-transparent md:p-10 min-[1200px]:grid-cols-[minmax(0,1fr)_576px] min-[1200px]:items-center min-[1200px]:gap-10"
+      className="mt-4 grid gap-6 md:rounded-[28px] md:border md:border-line-1 md:bg-gradient-to-br md:from-white/[0.035] md:to-transparent md:p-8 min-[840px]:grid-cols-[minmax(0,1fr)_minmax(280px,44%)] min-[840px]:items-center min-[840px]:gap-8 min-[1200px]:grid-cols-[minmax(0,1fr)_576px] min-[1200px]:gap-10 min-[1200px]:p-10"
       data-testid="block-hero"
     >
-      <div className="-mx-4 md:mx-auto md:w-full md:max-w-[576px] min-[1200px]:col-start-2 min-[1200px]:row-start-1">
-        <BlockArt src={bitmapThumbnailUrl(height)} alt={`${height}.bitmap, the block's artwork`}>
-          {data.chain && (
-            <span
-              className="inline-flex min-h-[26px] items-center gap-1.5 rounded-full border border-line-2 bg-bg-primary/90 px-2.5 text-[12px] text-text-1 tabular-nums"
-              data-testid="hero-scale-chip"
-            >
-              <MapIcon size={13} strokeWidth={1.75} aria-hidden="true" />
-              {scaleChipText(data.chain.txCount)}
-            </span>
-          )}
-        </BlockArt>
-      </div>
-
-      <div className="min-w-0 min-[1200px]:col-start-1 min-[1200px]:row-start-1">
+      <div className="min-w-0" data-testid="hero-identity">
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-2 md:text-[12px]" data-testid="hero-eyebrow">
           {`Bitcoin block · ${epoch.label}, ${epoch.sub}${data.label ? ` · ${data.label}` : ''}`}
         </p>
-        <h1 className="mt-3 text-[60px] font-bold leading-[0.95] tracking-[-0.045em] text-text-1 tabular-nums md:text-[96px]">
+        <h1 className="mt-2 text-[48px] font-bold leading-[0.95] tracking-[-0.045em] text-text-1 tabular-nums sm:text-[60px] md:mt-3 md:text-[72px] min-[1200px]:text-[96px]">
           {formatNumber(height)}
         </h1>
-        <p className="mt-3 font-mono text-[17px] text-bitcoin md:text-[20px]">{height}.bitmap</p>
+        <p className="mt-2 font-mono text-[17px] text-bitcoin md:mt-3 md:text-[20px]">{height}.bitmap</p>
 
-        <div className="mt-5 flex flex-wrap items-center gap-2">
+        <div className="mt-4 flex flex-wrap items-center gap-2 md:mt-5">
           <Chip tone={deed.tone} chip="deed" state={deed.state} testId="deed-chip">
             {deed.text}
           </Chip>
@@ -82,12 +69,12 @@ export default function Hero({
         <DeedRecheck pending={data.ownership.checkPending} />
 
         {facts.length > 0 && (
-          <p className="mt-4 text-[14.5px] text-text-2 tabular-nums" data-testid="hero-facts">
+          <p className="mt-3 text-[14.5px] text-text-2 tabular-nums md:mt-4" data-testid="hero-facts">
             {facts.join(' · ')}
           </p>
         )}
 
-        <div className="mt-7 flex flex-wrap items-center gap-3">
+        <div className="mt-5 flex flex-wrap items-center gap-3 md:mt-7">
           <Link href={`/world/${height}`} className={primaryButton} data-primary="">
             <Navigation size={18} strokeWidth={1.75} aria-hidden="true" />
             Enter the block
@@ -98,6 +85,20 @@ export default function Hero({
           <Eye size={15} strokeWidth={1.75} aria-hidden="true" />
           Opens the block in 3D.
         </p>
+      </div>
+
+      <div className="-mx-4 md:mx-auto md:w-full md:max-w-[576px] min-[840px]:mx-0" data-testid="hero-art">
+        <BlockArt src={bitmapThumbnailUrl(height)} alt={`${height}.bitmap, the block's artwork`}>
+          {data.chain && (
+            <span
+              className="inline-flex min-h-[26px] items-center gap-1.5 rounded-full border border-line-2 bg-bg-primary/90 px-2.5 text-[12px] text-text-1 tabular-nums"
+              data-testid="hero-scale-chip"
+            >
+              <MapIcon size={13} strokeWidth={1.75} aria-hidden="true" />
+              {scaleChipText(data.chain.txCount)}
+            </span>
+          )}
+        </BlockArt>
       </div>
     </section>
   );
