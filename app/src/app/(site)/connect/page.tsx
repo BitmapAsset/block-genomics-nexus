@@ -264,7 +264,7 @@ export default function ConnectPage() {
                   href="https://unisat.io"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-accent-cyan underline hover:decoration-2"
+                  className="inline-flex min-h-[40px] items-center px-1 text-accent-cyan underline hover:decoration-2"
                 >
                   Unisat
                 </a>{" "}
@@ -273,7 +273,7 @@ export default function ConnectPage() {
                   href="https://www.xverse.app"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-accent-purple underline hover:decoration-2"
+                  className="inline-flex min-h-[40px] items-center px-1 text-accent-purple underline hover:decoration-2"
                 >
                   Xverse
                 </a>{" "}
@@ -282,7 +282,7 @@ export default function ConnectPage() {
                   href="https://leather.io"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-amber-300 underline hover:decoration-2"
+                  className="inline-flex min-h-[40px] items-center px-1 text-amber-300 underline hover:decoration-2"
                 >
                   Leather
                 </a>
