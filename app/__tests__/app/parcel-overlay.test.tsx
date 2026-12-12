@@ -387,7 +387,8 @@ describe('BlockArt flag off', () => {
     expect(slotMatch![0]).toContain('empty:hidden');
     expect(slotMatch![0]).toContain('min-[840px]:col-start-2');
     expect(ssr).not.toContain('parcel-overlay');
-    expect(ssr).not.toContain('parcel-panel');
+    // The slot's own attribute contains the words "parcel-panel"; what must be absent is the panel itself.
+    expect(ssr).not.toContain('data-testid="parcel-panel"');
 
     const { container } = render(
       <Hero data={makeHeroData()} status={null} guardian={null} guardianDegraded={false} now={NOW} />,
