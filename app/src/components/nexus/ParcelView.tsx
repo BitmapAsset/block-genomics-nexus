@@ -6148,7 +6148,7 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
           <div className="flex-1 overflow-y-auto">
             <div className="px-4 py-3 flex items-center justify-between" style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
               <div className="flex items-center gap-2">
-                <button onClick={onBack} className="text-[#64748b] hover:text-[#f7931a] transition-colors text-sm">‹</button>
+                <button onClick={onBack} aria-label="Back" className={`inline-flex min-h-[40px] min-w-[40px] items-center justify-center -my-2 -ml-3 text-[#64748b] hover:text-[#f7931a] transition-colors text-sm ${worldRing}`}>‹</button>
                 <span className="text-xs font-bold tracking-wider" style={{ color: '#94a3b8' }}>Block</span>
               </div>
               <span className="font-mono text-base font-bold" style={{ color: '#f7931a' }}>{blockHeight.toLocaleString()}</span>
@@ -6167,7 +6167,7 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
                     <span className="text-xs font-mono truncate" style={{ color: '#e2e8f0' }}>@{blockOwner.handle}</span>
                     <CrownShield tier={blockOwner.tier} size={16} />
                   </div>
-                  <button onClick={() => setShowQrProfile(true)} className="text-[12px] hover:brightness-150 transition-all active:scale-90" title="View Bitcoin address & QR">₿</button>
+                  <button onClick={() => setShowQrProfile(true)} aria-label="Show Bitcoin address and QR code" className={`inline-flex min-h-[40px] min-w-[40px] items-center justify-center -my-2 -mr-3 text-[12px] hover:brightness-150 transition-all active:scale-90 ${worldRing}`} title="View Bitcoin address & QR">₿</button>
                 </>
               )}
             </div>
@@ -6209,7 +6209,7 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
             <div className="px-4 py-3" style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <button onClick={() => navigateParcel(-1)} className="text-[#64748b] hover:text-[#f7931a] transition-colors text-lg px-1.5 active:scale-90">‹</button>
+                  <button onClick={() => navigateParcel(-1)} aria-label="Previous parcel" className={`inline-flex min-h-[40px] min-w-[40px] items-center justify-center -my-2 -ml-3 text-[#64748b] hover:text-[#f7931a] transition-colors text-lg active:scale-90 ${worldRing}`}>‹</button>
                   <span className="text-xs font-bold tracking-wider text-text-2">Parcel <span className="text-[10px] font-normal text-text-3">(child inscription)</span></span>
                 </div>
                 <div className="flex items-center gap-1">
@@ -6217,10 +6217,10 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
                     type="number" value={parcelNavIndex}
                     onChange={(e) => { const v = Math.max(0, Math.min(parcels.length - 1, parseInt(e.target.value) || 0)); setParcelNavIndex(v); setSelectedParcel(parcels[v]); }}
                     aria-label="Parcel number"
-                    className={`w-16 bg-transparent text-right font-mono text-sm font-bold ${worldRing}`}
+                    className={`-my-2 min-h-[40px] w-16 bg-transparent text-right font-mono text-sm font-bold ${worldRing}`}
                     style={{ color: '#f7931a' }} min={0} max={parcels.length - 1}
                   />
-                  <button onClick={() => navigateParcel(1)} className="text-[#64748b] hover:text-[#f7931a] transition-colors text-lg px-1.5 active:scale-90">›</button>
+                  <button onClick={() => navigateParcel(1)} aria-label="Next parcel" className={`inline-flex min-h-[40px] min-w-[40px] items-center justify-center -my-2 -mr-3 text-[#64748b] hover:text-[#f7931a] transition-colors text-lg active:scale-90 ${worldRing}`}>›</button>
                 </div>
               </div>
             </div>
@@ -6279,7 +6279,7 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
 
                 <PropRow label="TRANSACTION" value={displayParcel.txIndex.toString()} />
                 <div className="flex justify-between items-center">
-                  <span style={{ color: '#64748b' }}>ADDRESS</span>
+                  <span className="text-text-3">ADDRESS</span>
                   <span className="flex items-center gap-1.5">
                     {isStreaming && <span className="text-[8px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: '#ff3333', color: '#fff' }}>🔴 LIVE</span>}
                     <span style={{ color: '#f7931a' }}>{displayParcel.txIndex}.{blockHeight}.bitmap</span>
