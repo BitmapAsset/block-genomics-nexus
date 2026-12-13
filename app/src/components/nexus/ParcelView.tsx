@@ -5145,6 +5145,8 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
   }, []);
 
   useEffect(() => { if (scene !== 'ok' && document.fullscreenElement) void document.exitFullscreen?.().catch(() => undefined); }, [scene]);
+  // Below md the open panel is a bottom sheet over the scene. Without a scene it would cover the card's buttons, so it closes; its tab reopens it.
+  useEffect(() => { if (scene !== 'ok' && window.matchMedia?.('(max-width: 767px)').matches) setPanelSize('hidden'); }, [scene]);
   const canvasActive = viewMode !== 'standard' && scene === 'ok';
   useLayoutEffect(() => {
     if (!canvasActive) {

@@ -79,6 +79,10 @@ describe('the WebGL 2 check before the scene', () => {
     expect(view.slice(lineStart, at)).toContain("scene === 'none'");
   });
 
+  it('below md the bottom sheet closes when there is no scene, so it cannot cover the card', () => {
+    expect(view).toContain("if (scene !== 'ok' && window.matchMedia?.('(max-width: 767px)').matches) setPanelSize('hidden');");
+  });
+
   it('wires context-loss fallback with retry cap, mobile GPU relief, and the showcase geometry gate', () => {
     expect(view).toContain('attachContextLossHandler(gl.domElement, onContextLost)');
     expect(view).toContain("reason={scene === 'lost' ? 'lost' : 'unsupported'}");
