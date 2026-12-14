@@ -41,6 +41,7 @@ import {
   listData,
   listPath,
   logRoute,
+  DENY_REASON,
   ok,
   openData,
   visitLog,
@@ -247,15 +248,17 @@ describe('R2-4 a refused session on add or log keeps its message visible', () =>
 });
 
 describe('R2-5 the log shows the newest visits; a disabled log hides the section', () => {
-  it('R2-5a 205 visits: #205 first, read with after-paging', async () => {
+  it('R2-5a 205 visits: #205 first (round 3: one newest-first request)', async () => {
     await ownerVerified(visitLog(205));
     await waitFor(() => expect(screen.getAllByTestId('door-log-row').length).toBeGreaterThan(0));
     const rows = within(screen.getByTestId('door-log')).getAllByTestId('door-log-row');
     expect(rows[0].querySelector('.font-mono')!.textContent).toBe('#205');
     expect(rows).toHaveLength(50);
     expect(rows[49].querySelector('.font-mono')!.textContent).toBe('#156');
-    expect(net.calls.some((c) => c.url.includes('/log') && c.url.includes('after=200'))).toBe(true);
-    expect(screen.getByTestId('door-log').textContent).toContain('Chain checks out');
+    const logCalls = net.calls.filter((c) => c.url.includes('/log'));
+    expect(logCalls).toHaveLength(1);
+    expect(logCalls[0].url).toContain('order=desc');
+    expect(screen.getByTestId('door-log-chain').textContent).toBe('The newest 50 visits; their chain links check out');
   });
 
   it('R2-5b the log answers enabled:false: the section goes away', async () => {
@@ -291,7 +294,7 @@ describe('R2-6 copy that stays true with allow lists, passes and closed doors', 
   it('R2-6c a refusal says the signed knock was logged as refused', async () => {
     as(FAKE_STRANGER);
     net.on('GET', listPath(), ok(listData([doorRecord()])));
-    knockRoutes(fail(403, 'Wallet is not the live block owner', 'door_denied'));
+    knockRoutes(fail(403, DENY_REASON, 'door_denied'));
     render(<DoorsSection height={HEIGHT} owner={OWNER} />);
     fireEvent.click(await screen.findByTestId('door-knock'));
     const answer = await screen.findByTestId('door-answer');
@@ -376,7 +379,7 @@ describe('R2-8 only a real allow opens; plain words while waiting', () => {
     });
     await waitFor(() => expect(screen.getByTestId('door-knock').textContent).toBe('Checking with Bitcoin…'));
     await act(async () => {
-      open.resolve(fail(403, 'Wallet is not the live block owner', 'door_denied'));
+      open.resolve(fail(403, DENY_REASON, 'door_denied'));
       await new Promise((r) => setTimeout(r, 0));
     });
     await waitFor(() => expect(screen.getByTestId('door-knock').textContent).toBe('Knock'));

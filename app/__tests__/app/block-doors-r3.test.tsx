@@ -1,0 +1,248 @@
+/**
+ * @jest-environment jsdom
+ */
+
+/**
+ * Round 3 of the Doors UI review (NEON-REVIEW2 N1, N2, N4), one describe per
+ * item. Each test fails on f4e0b06b's client.ts + doors-section.tsx and passes
+ * after (checked in a scratch copy, see doorui1214/DONE.md). Answers are built
+ * from the server's own code (doors-ui-fixtures.ts); copy is written out here.
+ */
+
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+const mockWallet: { isConnected: boolean; walletAddress: string | null; signMessage: jest.Mock } = {
+  isConnected: false,
+  walletAddress: null,
+  signMessage: jest.fn(),
+};
+jest.mock('@/context/GlobalWalletContext', () => ({ useGlobalWallet: () => mockWallet }));
+jest.mock('@/lib/open-wallet-modal', () => ({ openWalletModal: () => undefined }));
+jest.mock('@/lib/block-event-core', () => {
+  const { TextEncoder, TextDecoder } = jest.requireActual('util');
+  Object.assign(globalThis, { TextEncoder, TextDecoder });
+  return jest.requireActual('@/lib/block-event-core');
+});
+
+import DoorsSection from '@/app/(site)/block/[height]/doors-section';
+import {
+  DENY_REASON,
+  FAKE_OWNER,
+  FAKE_STRANGER,
+  HEIGHT,
+  TOKEN,
+  challengeData,
+  deferred,
+  doorPath,
+  doorRecord,
+  fail,
+  installFetch,
+  listData,
+  listPath,
+  logRoute,
+  logRouteAnswer,
+  ok,
+  visitLog,
+  type Reply,
+} from './doors-ui-fixtures';
+
+const OWNER = { onChainOwner: FAKE_OWNER, registeredOwner: FAKE_OWNER };
+const NOBODY = { onChainOwner: null, registeredOwner: null };
+const OTHER_HEIGHT = 720144;
+
+let net: ReturnType<typeof installFetch>;
+
+beforeEach(() => {
+  mockWallet.isConnected = false;
+  mockWallet.walletAddress = null;
+  mockWallet.signMessage = jest.fn(async (m: string) => `SIGNED(${m.length})`);
+  window.history.replaceState({}, '', `/block/${HEIGHT}?doors=1`);
+  net = installFetch();
+});
+
+function as(address: string | null) {
+  mockWallet.isConnected = address !== null;
+  mockWallet.walletAddress = address;
+}
+
+async function settle() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+}
+
+const calledTo = (path: string) => net.calls.filter((c) => c.url.split('?')[0] === path);
+
+describe('R3-N1 the owner log: one newest-first request, cancelled when stale, exact chain wording', () => {
+  async function ownerWithLog(reply: (c: Parameters<ReturnType<typeof logRoute>>[0]) => Reply | Promise<Reply>) {
+    as(FAKE_OWNER);
+    net.on('GET', listPath(), ok(listData([doorRecord()])));
+    net.on('POST', '/api/v1/session/start', ok({ message: 'session message' }));
+    net.on('POST', '/api/v1/session/verify', ok({ token: TOKEN, verifiedBlocks: [HEIGHT] }));
+    net.on('GET', /\/log/, reply);
+    render(<DoorsSection height={HEIGHT} owner={OWNER} />);
+    fireEvent.click(await screen.findByTestId('doors-verify'));
+    await screen.findByTestId('doors-add');
+  }
+
+  it('R3-N1a 260 visits: one request (order=desc, limit=50), "The newest 50 visits; their chain links check out"', async () => {
+    const all = visitLog(260);
+    await ownerWithLog(logRoute(() => all));
+    await waitFor(() => expect(screen.getByTestId('door-log-chain').textContent).toBe('The newest 50 visits; their chain links check out'));
+    const logCalls = calledTo(doorPath('log'));
+    expect(logCalls).toHaveLength(1);
+    expect(new URL(logCalls[0].url, 'http://x').searchParams.get('order')).toBe('desc');
+    expect(new URL(logCalls[0].url, 'http://x').searchParams.get('limit')).toBe('50');
+    expect(document.body.textContent).not.toContain('Chain checks out');
+  });
+
+  it('R3-N1b the server says the page checks out but the rows skip a visit: "do not check out"', async () => {
+    const all = visitLog(8);
+    await ownerWithLog((c) => {
+      const answer = logRouteAnswer(all, c.url, `Bearer ${TOKEN}`);
+      if (answer === 'network') return answer;
+      const body = answer.body as { data: { logs: { seq: number }[]; chainValid: boolean } };
+      // A page with #5 missing, still flagged valid: only the client's continuity check can catch it.
+      body.data.logs = body.data.logs.filter((e) => e.seq !== 5);
+      body.data.chainValid = true;
+      return answer;
+    });
+    await waitFor(() => expect(screen.getByTestId('door-log-chain').getAttribute('data-chain')).toBe('broken'));
+    expect(screen.getByTestId('door-log-chain').textContent).toBe('All 7 visits; their chain links do not check out');
+  });
+
+  it('R3-N1c a knock cancels the log read still in flight', async () => {
+    const first = deferred<Reply>();
+    let n = 0;
+    const all = visitLog(1);
+    await ownerWithLog((c) => (++n === 1 ? first.promise : logRouteAnswer(all, c.url, `Bearer ${TOKEN}`)));
+    net.on('POST', doorPath('challenge'), (c) => ok(challengeData(String(c.body?.visitorAddress))));
+    net.on('POST', doorPath('open'), fail(403, DENY_REASON, 'door_denied'));
+    await waitFor(() => expect(calledTo(doorPath('log'))).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('door-knock'));
+    await waitFor(() => expect(calledTo(doorPath('log'))).toHaveLength(2));
+    expect(calledTo(doorPath('log'))[0].signal?.aborted).toBe(true);
+    await act(async () => {
+      first.resolve(logRouteAnswer(visitLog(30), '/x?order=desc&limit=50', `Bearer ${TOKEN}`));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(screen.getByTestId('door-log-chain').textContent).toBe('The only visit; its chain link checks out'));
+  });
+});
+
+describe('R3-N2 a wallet or block change mid-flight never prompts the wallet or posts', () => {
+  beforeEach(() => {
+    net.on('GET', listPath(), ok(listData([doorRecord()])));
+  });
+
+  it('R3-N2a switch while the challenge is pending: no wallet prompt and no /open', async () => {
+    as(FAKE_OWNER);
+    const challenge = deferred<Reply>();
+    net.on('POST', doorPath('challenge'), () => challenge.promise);
+    net.on('POST', doorPath('open'), ok({}));
+    const { rerender } = render(<DoorsSection height={HEIGHT} owner={NOBODY} />);
+    fireEvent.click(await screen.findByTestId('door-knock'));
+    await waitFor(() => expect(calledTo(doorPath('challenge'))).toHaveLength(1));
+    as(FAKE_STRANGER);
+    rerender(<DoorsSection height={HEIGHT} owner={NOBODY} />);
+    await act(async () => {
+      challenge.resolve(ok(challengeData(FAKE_OWNER)));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await settle();
+    expect(mockWallet.signMessage).not.toHaveBeenCalled();
+    expect(calledTo(doorPath('open'))).toHaveLength(0);
+  });
+
+  it('R3-N2b disconnect while the wallet prompt is open: the signature is not posted', async () => {
+    as(FAKE_OWNER);
+    const sig = deferred<string>();
+    mockWallet.signMessage = jest.fn(() => sig.promise);
+    net.on('POST', doorPath('challenge'), (c) => ok(challengeData(String(c.body?.visitorAddress))));
+    net.on('POST', doorPath('open'), ok({}));
+    const { rerender } = render(<DoorsSection height={HEIGHT} owner={NOBODY} />);
+    fireEvent.click(await screen.findByTestId('door-knock'));
+    await waitFor(() => expect(mockWallet.signMessage).toHaveBeenCalled());
+    as(null);
+    rerender(<DoorsSection height={HEIGHT} owner={NOBODY} />);
+    await act(async () => {
+      sig.resolve('SIGNED');
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await settle();
+    expect(calledTo(doorPath('open'))).toHaveLength(0);
+  });
+
+  it('R3-N2c verify: disconnect and reconnect the same wallet while it runs; no verify POST, no session', async () => {
+    as(FAKE_OWNER);
+    const sig = deferred<string>();
+    mockWallet.signMessage = jest.fn(() => sig.promise);
+    net.on('POST', '/api/v1/session/start', ok({ message: 'session message' }));
+    net.on('POST', '/api/v1/session/verify', ok({ token: TOKEN, verifiedBlocks: [HEIGHT] }));
+    net.on('GET', /\/log/, logRoute(() => []));
+    const { rerender } = render(<DoorsSection height={HEIGHT} owner={OWNER} />);
+    fireEvent.click(await screen.findByTestId('doors-verify'));
+    await waitFor(() => expect(mockWallet.signMessage).toHaveBeenCalled());
+    as(null);
+    rerender(<DoorsSection height={HEIGHT} owner={OWNER} />);
+    as(FAKE_OWNER);
+    rerender(<DoorsSection height={HEIGHT} owner={OWNER} />);
+    await act(async () => {
+      sig.resolve('SIGNED');
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await settle();
+    expect(calledTo('/api/v1/session/verify')).toHaveLength(0);
+    expect(screen.queryByTestId('doors-add')).toBeNull();
+    expect(screen.getByTestId('doors-verify').textContent).toBe('Check that I hold this block · 1 signature');
+  });
+
+  it('R3-N2d another block: its doors replace the old ones at once, nothing of the old block stays on screen', async () => {
+    as(FAKE_STRANGER);
+    const next = deferred<Reply>();
+    net.on('GET', listPath(OTHER_HEIGHT), () => next.promise);
+    const { rerender } = render(<DoorsSection height={HEIGHT} owner={OWNER} />);
+    await screen.findByTestId('door-card');
+    rerender(<DoorsSection height={OTHER_HEIGHT} owner={OWNER} />);
+    expect(screen.queryByTestId('door-card')).toBeNull();
+    await act(async () => {
+      next.resolve(ok(listData([doorRecord({ id: 'door_test_0009', blockHeight: OTHER_HEIGHT, label: 'Side gate' })])));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const card = await screen.findByTestId('door-card');
+    expect(card.getAttribute('data-door-id')).toBe('door_test_0009');
+  });
+});
+
+describe('R3-N4 the check button says what is happening', () => {
+  it('R3-N4a "Starting the check…", then "Sign in your wallet…", then "Checking with Bitcoin…"', async () => {
+    as(FAKE_OWNER);
+    net.on('GET', listPath(), ok(listData([doorRecord()])));
+    const start = deferred<Reply>();
+    const sig = deferred<string>();
+    const verify = deferred<Reply>();
+    mockWallet.signMessage = jest.fn(() => sig.promise);
+    net.on('POST', '/api/v1/session/start', () => start.promise);
+    net.on('POST', '/api/v1/session/verify', () => verify.promise);
+    net.on('GET', /\/log/, logRoute(() => []));
+    render(<DoorsSection height={HEIGHT} owner={OWNER} />);
+    const button = await screen.findByTestId('doors-verify');
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.getByTestId('doors-verify').textContent).toBe('Starting the check…'));
+    await act(async () => {
+      start.resolve(ok({ message: 'session message' }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(screen.getByTestId('doors-verify').textContent).toBe('Sign in your wallet…'));
+    await act(async () => {
+      sig.resolve('SIGNED');
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(screen.getByTestId('doors-verify').textContent).toBe('Checking with Bitcoin…'));
+    await act(async () => {
+      verify.resolve(ok({ token: TOKEN, verifiedBlocks: [HEIGHT] }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await screen.findByTestId('doors-add');
+  });
+});

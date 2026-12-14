@@ -34,6 +34,7 @@ jest.mock('@/lib/prisma', () => {
     return out;
   };
   const client: any = {
+    __state: state,
     __reset: () => {
       state.doors = [];
       state.logs = [];
@@ -73,7 +74,10 @@ jest.mock('@/lib/prisma', () => {
       },
       findMany: async ({ where, orderBy, take }: any = {}) => {
         let rows = state.logs.filter(
-          (r) => (where?.doorId === undefined || r.doorId === where.doorId) && (where?.seq?.gt === undefined || r.seq > where.seq.gt),
+          (r) =>
+            (where?.doorId === undefined || r.doorId === where.doorId) &&
+            (where?.seq?.gt === undefined || r.seq > where.seq.gt) &&
+            (where?.seq?.lt === undefined || r.seq < where.seq.lt),
         );
         if (orderBy?.seq === 'asc') rows = rows.slice().sort((a, b) => a.seq - b.seq);
         if (orderBy?.seq === 'desc') rows = rows.slice().sort((a, b) => b.seq - a.seq);
@@ -121,12 +125,11 @@ jest.mock('@/lib/bip322-verify', () => ({
 jest.mock('@/lib/ownership-gate', () => ({
   requireLiveBlockOwner: (...args: unknown[]) => mockRequireLiveBlockOwner(...args),
   requireVerifiedBlock: (...args: unknown[]) => mockRequireVerifiedBlock(...args),
-  gateDenialResponse: (gate: { status: number; reason?: string; code?: string }) => {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { NextResponse } = require('next/server');
-    return NextResponse.json({ success: false, error: gate.reason ?? 'Not authorized for this block', code: gate.code }, { status: gate.status });
-  },
+  // The real denial body (round 3: not hand-written).
+  gateDenialResponse: (gate: unknown) => jest.requireActual('@/lib/ownership-gate').gateDenialResponse(gate),
 }));
+// Loaded by the real ownership-gate module; never called here.
+jest.mock('@/lib/onchain/bitmap-ownership', () => ({ verifyBlockOwnedBy: async () => ({ verified: false }) }));
 
 jest.mock('@/lib/api-rate-limit', () => ({
   enforceRateLimit: (...args: unknown[]) => mockEnforceRateLimit(...args),
@@ -140,11 +143,20 @@ import { POST as postChallenge } from '@/app/api/v1/blocks/[height]/doors/[doorI
 import { POST as postOpen } from '@/app/api/v1/blocks/[height]/doors/[doorId]/open/route';
 import { GET as getLog } from '@/app/api/v1/blocks/[height]/doors/[doorId]/log/route';
 import { createDoor, fetchDoorLog, knock, listDoors } from '@/lib/doors/client';
-
-const HEIGHT = 720143;
-const FAKE_OWNER = 'bc1qfakeowner000000000000000000000000000001';
-const FAKE_STRANGER = 'bc1qfakestranger000000000000000000000000005';
-const TOKEN = 'bg_vfy_fake_owner';
+import { parseKnockMessage } from '@/lib/doors/crypto';
+import {
+  DENY_REASON,
+  FAKE_OWNER,
+  FAKE_STRANGER,
+  GATE_DENIAL,
+  HEIGHT,
+  TOKEN,
+  challengeData,
+  doorRecord,
+  logRouteAnswer,
+  openData,
+  visitLog,
+} from '../app/doors-ui-fixtures';
 
 /** fetch → the route module for that path, with a request object like routes.test.ts's makeReq. */
 async function routeFetch(input: unknown, init?: RequestInit): Promise<Response> {
@@ -247,7 +259,8 @@ describe('client ↔ real door routes', () => {
     }
     const refused = await knock({ height: HEIGHT, doorId: door.id, visitorAddress: FAKE_STRANGER, signMessage: signValid });
     expect(refused.kind).toBe('refused');
-    if (refused.kind === 'refused') expect(refused.reason.length).toBeGreaterThan(0);
+    // R3-N3: the fixtures' deny copy is the policy's own.
+    if (refused.kind === 'refused') expect(refused.reason).toBe(DENY_REASON);
     const bad = await knock({ height: HEIGHT, doorId: door.id, visitorAddress: FAKE_OWNER, signMessage: async () => 'BAD_SIG' });
     expect(bad).toEqual({ kind: 'error', message: 'Invalid visitor BIP-322 signature' });
   });
@@ -266,8 +279,10 @@ describe('client ↔ real door routes', () => {
     expect(log.logs).toHaveLength(50);
     expect(log.logs[49].seq).toBe(156);
     expect(log.chainValid).toBe(true);
+    // R3-N1: one newest-first request, and the result says it is not the whole log.
     const urls = (global.fetch as jest.Mock).mock.calls.map((c) => String(c[0])).filter((u) => u.includes('/log'));
-    expect(urls.some((u) => u.includes('after=200'))).toBe(true);
+    expect(urls).toEqual([`/api/v1/blocks/${HEIGHT}/doors/${door.id}/log?order=desc&limit=50`]);
+    expect(log.wholeLog).toBe(false);
   });
 
   it('R2-5 log without a valid session: unauthorized with the server message', async () => {
@@ -282,5 +297,150 @@ describe('client ↔ real door routes', () => {
     expect(await listDoors(HEIGHT)).toEqual({ kind: 'disabled' });
     expect(await knock({ height: HEIGHT, doorId: door.id, visitorAddress: FAKE_OWNER, signMessage: signValid })).toEqual({ kind: 'disabled' });
     expect(await fetchDoorLog({ height: HEIGHT, doorId: door.id, token: TOKEN })).toEqual({ kind: 'disabled' });
+  });
+
+  it('R3-N3 a real 429 from the real rate limiter reads as a plain wait line', async () => {
+    const hits = new Map<string, number>();
+    const counter = {
+      hit: async (key: string) => {
+        const n = (hits.get(key) ?? 0) + 1;
+        hits.set(key, n);
+        return n;
+      },
+    };
+    const real = jest.requireActual('@/lib/api-rate-limit');
+    mockEnforceRateLimit.mockImplementation((req: unknown, opts: Record<string, unknown>) => real.enforceRateLimit(req, { ...opts, counter }));
+    seedFixtureLog([]);
+    let last: Awaited<ReturnType<typeof knock>> | null = null;
+    for (let i = 0; i < 21; i++) {
+      last = await knock({ height: HEIGHT, doorId: doorRecord().id, visitorAddress: FAKE_STRANGER, signMessage: signValid });
+    }
+    expect(last).toEqual({ kind: 'error', message: expect.stringMatching(/^Too many tries in a short time\. Wait \d+ seconds and try again\.$/) });
+  });
+
+  it('R3-N3 a real gate denial (ownership-gate.gateDenialResponse) reaches add and log as unauthorized with its text', async () => {
+    seedFixtureLog(visitLog(1));
+    expect(await createDoor({ height: HEIGHT, token: 'bg_vfy_other', parcelTxIndex: 1, label: 'x' })).toEqual({
+      kind: 'unauthorized',
+      message: GATE_DENIAL.error,
+    });
+    expect(await fetchDoorLog({ height: HEIGHT, doorId: doorRecord().id, token: 'bg_vfy_other' })).toEqual({
+      kind: 'unauthorized',
+      message: GATE_DENIAL.error,
+    });
+  });
+});
+
+/** Seed the in-memory db with the fixtures' door and chained rows (DB shape: occurredAt as a Date). */
+function seedFixtureLog(entries: ReturnType<typeof visitLog>) {
+  const state = (prisma as any).__state;
+  state.doors.push({ ...doorRecord() });
+  for (const e of entries) state.logs.push({ ...e, occurredAt: new Date(e.occurredAt) });
+}
+
+async function realLog(q: string, auth: string | null = `Bearer ${TOKEN}`) {
+  const res = await routeFetch(`/api/v1/blocks/${HEIGHT}/doors/${doorRecord().id}/log${q ? `?${q}` : ''}`, {
+    headers: auth ? { Authorization: auth } : {},
+  });
+  return { status: res.status, body: JSON.parse(JSON.stringify(await res.json())) };
+}
+
+describe('R3-N1 the newest-first log through the real route', () => {
+  it('one request; a row edited inside the page, or a broken link to the visit before it, is reported', async () => {
+    const rows = visitLog(60);
+    seedFixtureLog(rows);
+    const ok = await fetchDoorLog({ height: HEIGHT, doorId: doorRecord().id, token: TOKEN });
+    expect(ok).toMatchObject({ kind: 'ok', wholeLog: false, chainValid: true });
+    if (ok.kind === 'ok') expect(ok.logs.map((e) => e.seq).slice(0, 2)).toEqual([60, 59]);
+
+    const state = (prisma as any).__state;
+    state.logs.find((r: any) => r.seq === 30).visitorSignature = 'EDITED';
+    expect(await fetchDoorLog({ height: HEIGHT, doorId: doorRecord().id, token: TOKEN })).toMatchObject({ chainValid: false });
+    state.logs.find((r: any) => r.seq === 30).visitorSignature = 'SIG_TEST_30';
+    state.logs.find((r: any) => r.seq === 10).entryHash = 'sha256:' + 'e'.repeat(64);
+    expect(await fetchDoorLog({ height: HEIGHT, doorId: doorRecord().id, token: TOKEN })).toMatchObject({ chainValid: false });
+  });
+
+  it('a log of at most 50 visits is the whole log', async () => {
+    seedFixtureLog(visitLog(7));
+    expect(await fetchDoorLog({ height: HEIGHT, doorId: doorRecord().id, token: TOKEN })).toMatchObject({
+      kind: 'ok',
+      wholeLog: true,
+      chainValid: true,
+    });
+  });
+});
+
+describe('R3-N3 the fixtures match the real routes', () => {
+  const QUERIES = [
+    '',
+    'limit=2',
+    'after=1&limit=2',
+    'after=6',
+    'order=asc&after=3',
+    'order=desc',
+    'order=desc&limit=3',
+    'order=desc&before=4&limit=2',
+    'order=desc&before=2',
+    'order=desc&before=99',
+    'order=sideways',
+    'after=x',
+    'after=-1',
+    'before=2',
+    'order=desc&after=1',
+    'order=desc&before=0',
+    'limit=0',
+    'limit=201',
+  ];
+
+  it.each(QUERIES)('GET /log?%s: same status and body as log/route.ts', async (q) => {
+    const rows = visitLog(6);
+    seedFixtureLog(rows);
+    const real = await realLog(q);
+    const fixture = logRouteAnswer(rows, `/x?${q}`, `Bearer ${TOKEN}`);
+    expect(fixture).not.toBe('network');
+    if (fixture === 'network') return;
+    expect({ status: fixture.status, body: fixture.body }).toEqual(real);
+  });
+
+  it('the same for a tampered row and for a session that does not hold the block', async () => {
+    const rows = visitLog(6);
+    rows[3] = { ...rows[3], decision: 'allow' };
+    seedFixtureLog(rows);
+    for (const q of ['', 'order=desc&limit=2', 'order=desc&before=6&limit=3']) {
+      const fixture = logRouteAnswer(rows, `/x?${q}`, `Bearer ${TOKEN}`);
+      if (fixture === 'network') throw new Error('unreachable');
+      expect({ status: fixture.status, body: fixture.body }).toEqual(await realLog(q));
+    }
+    const denied = logRouteAnswer(rows, '/x', 'Bearer bg_vfy_other');
+    if (denied === 'network') throw new Error('unreachable');
+    expect({ status: denied.status, body: denied.body }).toEqual(await realLog('', 'Bearer bg_vfy_other'));
+  });
+
+  it('challenge: the fixture has the real fields, a 64-hex nonce, a normalized visitor, and parses as canonical knock text', async () => {
+    seedFixtureLog([]);
+    const res = await routeFetch(`/api/v1/blocks/${HEIGHT}/doors/${doorRecord().id}/challenge`, {
+      method: 'POST',
+      body: JSON.stringify({ visitorAddress: FAKE_OWNER.toUpperCase() }),
+    });
+    const real = (await res.json()).data;
+    const fixture = challengeData(FAKE_OWNER.toUpperCase());
+    expect(Object.keys(fixture).sort()).toEqual(Object.keys(real).sort());
+    expect(fixture.nonce).toMatch(/^[0-9a-f]{64}$/);
+    expect(real.nonce).toMatch(/^[0-9a-f]{64}$/);
+    expect(fixture.visitorAddress).toBe(real.visitorAddress);
+    expect(parseKnockMessage(fixture.knockMessage)).not.toBeNull();
+    expect(parseKnockMessage(real.knockMessage)).not.toBeNull();
+  });
+
+  it('open: the fixture receipt has the real receipt fields, and authMethod follows the entry', async () => {
+    seedFixtureLog([]);
+    const real = await knock({ height: HEIGHT, doorId: doorRecord().id, visitorAddress: FAKE_OWNER, signMessage: signValid });
+    if (real.kind !== 'opened') throw new Error(`expected opened, got ${real.kind}`);
+    const entry = visitLog(1)[0];
+    expect(Object.keys(openData(entry).receipt).sort()).toEqual(Object.keys(real.receipt).sort());
+    expect(openData(entry).authMethod).toBe(real.authMethod);
+    expect(openData({ ...entry, authMethod: 'allowlist' }).authMethod).toBe('allowlist');
+    expect(openData({ ...entry, authMethod: 'owner_pass' }).authMethod).toBe('owner_pass');
   });
 });

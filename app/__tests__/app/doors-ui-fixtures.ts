@@ -1,15 +1,17 @@
 /**
  * Fixtures for the Doors UI tests, built from the server's own code: rows go
- * through `toPublicDoor` / `toOwnerDoor`, knock text through `buildKnockMessage`,
- * log rows are chained with `computeDoorLogEntryHash` and checked with
- * `verifyDoorLogChain` the way `getDoorVisitLogs` pages them, and every answer
- * is typed with the service's return type (tsc fails on any drift).
+ * through `toPublicDoor` / `toOwnerDoor`, knock text through `buildKnockMessage`
+ * (64-hex nonces, normalized addresses), log rows are chained with
+ * `computeDoorLogEntryHash`, and every answer is typed with the service's return
+ * type. `logRoute` mirrors `log/route.ts` (query checks, owner gate, both
+ * orders) and `logPage` mirrors `getDoorVisitLogs`; client-contract.test.ts
+ * compares them with the real route, so drift fails there.
  * Not a test file (no `.test.`). Test files that import it must polyfill
  * TextEncoder for `@/lib/block-event-core` (see block-doors.test.tsx).
  * Addresses are the made-up ones of __tests__/doors/.
  */
 
-import { buildKnockMessage, computeDoorLogEntryHash, verifyDoorLogChain } from '@/lib/doors/crypto';
+import { buildKnockMessage, computeDoorLogEntryHash, normalizeAddress, verifyDoorLogChain } from '@/lib/doors/crypto';
 import {
   DOOR_CHALLENGE_PURPOSE,
   DOOR_GENESIS_PREV_HASH,
@@ -35,6 +37,13 @@ export const FAKE_STRANGER = 'bc1qfakestranger000000000000000000000000005';
 export const HEIGHT = 720143;
 export const DOOR_ID = 'door_test_0001';
 export const TOKEN = 'bg_vfy_fake_owner';
+/** policy.ts's reason for a visitor who is neither holder, nor listed, nor carrying a pass. */
+export const DENY_REASON = 'Visitor is not authorized for this door';
+/** The real gateDenialResponse body for a session that does not hold the block (ownership-gate.ts). */
+export const GATE_DENIAL = { status: 403, error: 'Not authorized for this block', code: 'ownership_lost' } as const;
+
+/** A 64-hex nonce, as `issueDoorChallenge` makes (crypto.randomBytes(32)). */
+export const nonceFor = (n: number) => n.toString(16).padStart(64, '0');
 
 export function doorRecord(over: Partial<ParcelDoorRecord> = {}): ParcelDoorRecord {
   return {
@@ -42,7 +51,7 @@ export function doorRecord(over: Partial<ParcelDoorRecord> = {}): ParcelDoorReco
     blockHeight: HEIGHT,
     parcelTxIndex: 3,
     label: 'Front gate',
-    policyOwnerAddress: FAKE_OWNER,
+    policyOwnerAddress: normalizeAddress(FAKE_OWNER),
     allowList: [],
     revokedPassIds: [],
     insidePayload: null,
@@ -72,15 +81,20 @@ export function createData(record: ParcelDoorRecord): OkData<typeof createParcel
 const ISSUED = '2026-12-17T09:29:30.000Z';
 const EXPIRES = '2026-12-17T09:34:30.000Z';
 
-/** POST /challenge data (issueDoorChallenge), with the canonical knock text. */
-export function challengeData(visitorAddress: string, record: ParcelDoorRecord = doorRecord(), nonce = 'nonce-test-1'): OkData<typeof issueDoorChallenge> {
+/** POST /challenge data (issueDoorChallenge), with the canonical knock text and the normalized visitor. */
+export function challengeData(
+  visitorAddress: string,
+  record: ParcelDoorRecord = doorRecord(),
+  nonce = nonceFor(1),
+): OkData<typeof issueDoorChallenge> {
+  const visitor = normalizeAddress(visitorAddress);
   return {
     nonce,
     knockMessage: buildKnockMessage({
       blockHeight: record.blockHeight,
       parcelTxIndex: record.parcelTxIndex,
       doorId: record.id,
-      visitorAddress,
+      visitorAddress: visitor,
       nonce,
       issuedAt: ISSUED,
       expiresAt: EXPIRES,
@@ -89,13 +103,13 @@ export function challengeData(visitorAddress: string, record: ParcelDoorRecord =
     doorId: record.id,
     blockHeight: record.blockHeight,
     parcelTxIndex: record.parcelTxIndex,
-    visitorAddress,
+    visitorAddress: visitor,
     issuedAt: ISSUED,
     expiresAt: EXPIRES,
   };
 }
 
-/** A hash-chained visit log for one door; visit i (1-based) by `who(i)`, allowed when `allow(i)`. */
+/** A hash-chained visit log for one door; visit `seq` by `who(seq)`, allowed when that is the holder. */
 export function visitLog(
   count: number,
   who: (seq: number) => string = (s) => (s % 2 === 1 ? FAKE_OWNER : FAKE_STRANGER),
@@ -104,7 +118,7 @@ export function visitLog(
   const out: DoorVisitLogEntry[] = [];
   let prev = DOOR_GENESIS_PREV_HASH;
   for (let seq = 1; seq <= count; seq++) {
-    const visitor = who(seq);
+    const visitor = normalizeAddress(who(seq));
     const allowed = visitor === record.policyOwnerAddress;
     const hashed = {
       id: `log_test_${seq}`,
@@ -118,7 +132,7 @@ export function visitLog(
       passId: null,
       passOwnerAddress: null,
       passSignature: null,
-      knockMessage: challengeData(visitor, record, `nonce-test-${seq}`).knockMessage,
+      knockMessage: challengeData(visitor, record, nonceFor(seq)).knockMessage,
       visitorSignature: `SIG_TEST_${seq}`,
       prevHash: prev,
       occurredAt: new Date(Date.UTC(2026, 11, 17, 9, 30, 0) + seq * 60_000).toISOString(),
@@ -130,23 +144,43 @@ export function visitLog(
   return out;
 }
 
-/** GET /log data for one page, the way getDoorVisitLogs builds it (ascending seq, `after` paging, chain check). */
-export function logPage(all: DoorVisitLogEntry[], after: number | null, limit = 100): OkData<typeof getDoorVisitLogs> {
-  const logs = all.filter((e) => after === null || e.seq > after).slice(0, Math.min(limit, DOOR_LOG_PAGE_MAX));
-  const pred = after !== null && after > 0 ? all.find((e) => e.seq === after) : undefined;
+type LogData = OkData<typeof getDoorVisitLogs>;
+
+/** GET /log data, the way getDoorVisitLogs builds it (both orders, the same chain checks). */
+export function logPage(
+  all: DoorVisitLogEntry[],
+  q: { after: number | null; limit: number; order?: 'asc' | 'desc'; before?: number | null },
+  record: ParcelDoorRecord = doorRecord(),
+): LogData {
+  const sorted = [...all].sort((a, b) => a.seq - b.seq);
+  const order = q.order ?? 'asc';
+  let logs: DoorVisitLogEntry[];
+  let checkFrom: { prevHash: string; seq: number } | undefined | null;
+  if (order === 'desc') {
+    const before = q.before ?? null;
+    const asc = sorted.filter((e) => before === null || e.seq < before).slice(-q.limit);
+    logs = asc;
+    const lowest = asc[0]?.seq;
+    const pred = lowest !== undefined && lowest > 1 ? sorted.find((e) => e.seq === lowest - 1) : undefined;
+    checkFrom = lowest === undefined || lowest === 1 ? undefined : pred ? { prevHash: pred.entryHash, seq: lowest } : null;
+  } else {
+    const after = q.after;
+    logs = sorted.filter((e) => after === null || e.seq > after).slice(0, q.limit);
+    const pred = after !== null && after > 0 ? sorted.find((e) => e.seq === after) : undefined;
+    checkFrom = after !== null && after > 0 ? (pred ? { prevHash: pred.entryHash, seq: after + 1 } : null) : undefined;
+  }
+  const missingAt = order === 'desc' ? (logs[0]?.seq ?? 1) - 1 : (q.after ?? 0);
   const chain =
     logs.length === 0
       ? ({ ok: true, head: DOOR_GENESIS_PREV_HASH } as const)
-      : after !== null && after > 0
-        ? pred
-          ? verifyDoorLogChain(logs, { prevHash: pred.entryHash, seq: after + 1 })
-          : ({ ok: false, brokenAt: after, reason: 'missing predecessor' } as const)
-        : verifyDoorLogChain(logs);
+      : checkFrom === null
+        ? ({ ok: false, brokenAt: missingAt, reason: `missing predecessor row at seq ${missingAt}` } as const)
+        : verifyDoorLogChain(logs, checkFrom);
   return {
     enabled: true,
-    doorId: all[0]?.doorId ?? DOOR_ID,
-    blockHeight: HEIGHT,
-    logs,
+    doorId: record.id,
+    blockHeight: record.blockHeight,
+    logs: order === 'desc' ? [...logs].reverse() : logs,
     chainValid: chain.ok,
     ...(chain.ok ? { chainHead: chain.head } : { chainError: { brokenAt: chain.brokenAt, reason: chain.reason } }),
   };
@@ -170,13 +204,14 @@ export function openData(entry: DoorVisitLogEntry): OpenDoorSuccessData {
     serverKid: entry.serverKid,
     occurredAt: entry.occurredAt,
   };
-  return { open: true, authMethod: 'owner', insidePayload: null, receipt };
+  if (entry.authMethod === 'denied') throw new Error('openData: a denied visit has no open answer (403 door_denied)');
+  return { open: true, authMethod: entry.authMethod, insidePayload: null, receipt };
 }
 
 // ── fetch mock ────────────────────────────────────────────────────────────
 
 export type Reply = { status: number; body: unknown; headers?: Record<string, string> } | 'network';
-export type Call = { url: string; method: string; headers: Record<string, string>; body: Record<string, unknown> | null };
+export type Call = { url: string; method: string; headers: Record<string, string>; body: Record<string, unknown> | null; signal?: AbortSignal };
 
 export const ok = (data: unknown, status = 200): Reply => ({ status, body: { success: true, data } });
 export const fail = (status: number, error: string, code?: string, headers?: Record<string, string>): Reply => ({
@@ -200,6 +235,7 @@ export function installFetch() {
       method,
       headers: (init?.headers ?? {}) as Record<string, string>,
       body: typeof init?.body === 'string' ? JSON.parse(init.body) : null,
+      signal: init?.signal ?? undefined,
     };
     calls.push(call);
     const route = routes.find(
@@ -207,6 +243,7 @@ export function installFetch() {
     );
     if (!route) throw new Error(`unexpected fetch ${method} ${url}`);
     const reply = typeof route.reply === 'function' ? await route.reply(call) : route.reply;
+    if (call.signal?.aborted) throw Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
     if (reply === 'network') throw new TypeError('Failed to fetch');
     const headers = reply.headers ?? {};
     return {
@@ -224,13 +261,40 @@ export function installFetch() {
   };
 }
 
-/** A log route that pages like the server: reads `after` and `limit` from the query. */
+function parseQueryInt(raw: string | null, min: number, max: number): number | null | 'bad' {
+  if (raw === null || raw === '') return null;
+  if (!/^\d+$/.test(raw)) return 'bad';
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n >= min && n <= max ? n : 'bad';
+}
+
+/**
+ * GET /log as log/route.ts answers it after the flag check: the owner gate
+ * (Bearer TOKEN or the real gate-denial body), the same query checks and
+ * messages, then logPage. A route that drifts from this fails the parity test.
+ */
+export function logRouteAnswer(all: DoorVisitLogEntry[], url: string, authorization: string | null): Reply {
+  if (authorization !== `Bearer ${TOKEN}`) return fail(GATE_DENIAL.status, GATE_DENIAL.error, GATE_DENIAL.code);
+  const q = new URL(url, 'http://localhost').searchParams;
+  const after = parseQueryInt(q.get('after'), 0, 2_147_483_647);
+  const before = parseQueryInt(q.get('before'), 1, 2_147_483_647);
+  const limit = parseQueryInt(q.get('limit'), 1, DOOR_LOG_PAGE_MAX);
+  const rawOrder = q.get('order');
+  if (rawOrder !== null && rawOrder !== 'asc' && rawOrder !== 'desc') return fail(400, 'order must be asc or desc');
+  const order = rawOrder === 'desc' ? 'desc' : 'asc';
+  if (after === 'bad') return fail(400, 'after must be a non-negative integer seq');
+  if (before === 'bad') return fail(400, 'before must be a positive integer seq');
+  if (order === 'desc' && after !== null) return fail(400, 'after is only allowed with order=asc; use before with order=desc');
+  if (order === 'asc' && before !== null) return fail(400, 'before is only allowed with order=desc');
+  if (limit === 'bad') return fail(400, `limit must be an integer from 1 to ${DOOR_LOG_PAGE_MAX}`);
+  return ok(logPage(all, { after, before, limit: limit ?? 100, order }));
+}
+
+/** A fetch-mock route for GET /log built on logRouteAnswer. */
 export function logRoute(all: () => DoorVisitLogEntry[]) {
   return (c: Call): Reply => {
-    const q = new URL(c.url, 'http://localhost').searchParams;
-    const after = q.get('after');
-    const limit = q.get('limit');
-    return ok(logPage(all(), after === null ? null : Number(after), limit === null ? 100 : Number(limit)));
+    const auth = Object.entries(c.headers).find(([k]) => k.toLowerCase() === 'authorization')?.[1] ?? null;
+    return logRouteAnswer(all(), c.url, auth);
   };
 }
 

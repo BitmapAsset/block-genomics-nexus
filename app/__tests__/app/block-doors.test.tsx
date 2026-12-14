@@ -42,6 +42,7 @@ import {
   listData,
   listPath,
   logRoute,
+  DENY_REASON,
   ok,
   openData,
   visitLog,
@@ -174,7 +175,7 @@ describe('owner', () => {
     expect(within(rows[1]).getByTestId('door-log-message').textContent).toBe(log[0].knockMessage);
     expect(within(rows[1]).getByTestId('door-log-message').textContent).toContain(`Visitor: ${FAKE_OWNER}`);
     expect(within(rows[1]).getByTestId('door-log-signature').textContent).toBe('SIG_TEST_1');
-    expect(screen.getByTestId('door-log').textContent).toContain('Chain checks out');
+    expect(screen.getByTestId('door-log-chain').textContent).toBe('All 2 visits; their chain links check out');
     expect(net.calls.find((c) => c.url.startsWith(doorPath('log')))!.headers.Authorization).toBe(`Bearer ${TOKEN}`);
 
     const back = doorRecord({ id: 'door_test_0002', parcelTxIndex: 9, label: 'Back door' });
@@ -189,7 +190,7 @@ describe('owner', () => {
     expect(create.body).toEqual({ parcelTxIndex: 9, label: 'Back door' });
   });
 
-  it('a chain the server reports broken shows "Chain does not check out"', async () => {
+  it('a chain the server reports broken says so for the visits shown', async () => {
     as(FAKE_OWNER);
     const log = visitLog(3);
     log[1] = { ...log[1], visitorSignature: 'EDITED' };
@@ -198,7 +199,9 @@ describe('owner', () => {
     net.on('GET', /\/log/, logRoute(() => log));
     render(<DoorsSection height={HEIGHT} owner={OWNER} />);
     fireEvent.click(await screen.findByTestId('doors-verify'));
-    await waitFor(() => expect(screen.getByTestId('door-log').textContent).toContain('Chain does not check out'));
+    await waitFor(() =>
+      expect(screen.getByTestId('door-log-chain').textContent).toBe('All 3 visits; their chain links do not check out'),
+    );
   });
 
   it('a session the chain does not confirm for this block stays unverified', async () => {
@@ -261,13 +264,13 @@ describe('knock', () => {
 
   it('refused (403 door_denied): the refusal, the server reason, and the door stays locked', async () => {
     as(FAKE_STRANGER);
-    net.on('POST', doorPath('open'), fail(403, 'Wallet is not the live block owner', 'door_denied'));
+    net.on('POST', doorPath('open'), fail(403, DENY_REASON, 'door_denied'));
     render(<DoorsSection height={HEIGHT} owner={OWNER} />);
     fireEvent.click(await screen.findByTestId('door-knock'));
     const answer = await screen.findByTestId('door-answer');
     expect(answer.getAttribute('data-answer')).toBe('refused');
     expect(answer.textContent).toContain('Refused: this door opens only for the holder');
-    expect(answer.textContent).toContain('Wallet is not the live block owner');
+    expect(answer.textContent).toContain(DENY_REASON);
     expect(doorCard().getAttribute('data-door-state')).toBe('locked');
   });
 
