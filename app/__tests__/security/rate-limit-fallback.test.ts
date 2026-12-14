@@ -162,8 +162,8 @@ describe('store keeps throwing on a sensitive bucket', () => {
     const counter = alwaysThrows();
     const fallback = createFallbackLimiter();
     const statuses: number[] = [];
-    let last: { status: number; body: { success: boolean; code: string; error: string }; headers: Map<string, string> } | null =
-      null;
+    type Refusal = { status: number; body: { success: boolean; code: string; error: string }; headers: Map<string, string> };
+    let last: Refusal | null = null;
     for (let i = 0; i < 11; i++) {
       const rl = await enforceRateLimit(ipReq('203.0.113.50'), {
         bucket: 'v1-auth-verify-post',
@@ -173,11 +173,11 @@ describe('store keeps throwing on a sensitive bucket', () => {
         fallback,
       });
       statuses.push(rl.response ? rl.response.status : 200);
-      last = rl.response as unknown as typeof last;
+      last = rl.response as unknown as Refusal | null;
     }
     expect(statuses).toEqual([...Array(10).fill(200), 429]);
     expect(last).not.toBeNull();
-    const refused = last as NonNullable<typeof last>;
+    const refused = last as unknown as Refusal;
     expect(refused.headers.get('Retry-After')).toBe('55');
     expect(refused.body).toMatchObject({ success: false, code: 'rate_limited' });
     expect(refused.body.error).toContain(`${FALLBACK_LIMIT} requests per 60s`);
