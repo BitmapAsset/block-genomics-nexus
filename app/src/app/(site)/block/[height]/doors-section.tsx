@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DoorClosed, DoorOpen, KeyRound, Wallet } from 'lucide-react';
 import { useGlobalWallet } from '@/context/GlobalWalletContext';
 import { openWalletModal } from '@/lib/open-wallet-modal';
@@ -16,11 +16,13 @@ import {
   shortAddress,
   startBlockSession,
   type DoorListResult,
+  type KnockPhase,
   type KnockResult,
   type LogResult,
 } from '@/lib/doors/client';
 import type { DoorAuthMethod, DoorVisitLogEntry, PublicDoor } from '@/lib/doors/types';
 import { MAX_LABEL_LENGTH } from '@/lib/doors/types';
+import CopyButton from './copy-button';
 import { isHolderWallet, type HolderOwner } from './holder-view';
 
 /**
@@ -29,13 +31,15 @@ import { isHolderWallet, type HolderOwner } from './holder-view';
  * says doors are enabled, and only when the block has a door or the connected
  * wallet holds it. With the flag off it renders nothing and fetches nothing.
  *
- * Nothing here is optimistic: a door opens on screen only when the server says
- * it opened, and every message is the server's answer or that it could not be
- * reached. No `data-primary` here: the hero keeps the page's one main action.
+ * Nothing here is optimistic: a door shows open only after the server answered
+ * 200 with an "allow" receipt for the wallet connected now. Any wallet change
+ * (switch, disconnect, reconnect) resets every door and drops the owner's
+ * session; answers that arrive after such a change are discarded.
+ * No `data-primary` here: the hero keeps the page's one main action.
  */
 
 export const DOOR_CLAIM = (height: number) =>
-  `Opens only for the wallet that holds block ${height} on Bitcoin, checked live. Every visit is signed and logged.`;
+  `Opens for the wallet that holds block ${height} on Bitcoin, or a wallet it has allowed, checked live. Every visit is logged.`;
 
 const OPENED_LINE: Record<Exclude<DoorAuthMethod, 'denied'>, string> = {
   owner: 'Opened: you hold this block',
@@ -43,13 +47,25 @@ const OPENED_LINE: Record<Exclude<DoorAuthMethod, 'denied'>, string> = {
   owner_pass: 'Opened: you have a guest pass from the holder',
 };
 
-export const REFUSED_LINE = 'Refused: this door opens only for the holder';
+export const REFUSED_LINE = 'Refused: this door opens only for the holder or a wallet the holder allows';
+export const REFUSED_LOGGED = 'Your signed knock was logged as refused.';
 
-const linkButton =
-  'inline-flex min-h-[44px] items-center gap-2 text-[14.5px] font-medium text-accent-cyan hover:underline focus-visible:outline-2 focus-visible:outline-accent-cyan';
+const PHASE_LINE: Record<KnockPhase, string> = {
+  asking: 'Knocking…',
+  signing: 'Sign in your wallet…',
+  checking: 'Checking with Bitcoin…',
+};
 
-const field =
-  'min-h-[44px] w-full rounded-xl border border-line-2 bg-black/30 px-3 text-[15px] text-text-1 placeholder:text-text-3 focus-visible:outline-2 focus-visible:outline-accent-cyan';
+const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-cyan';
+
+const linkButton = `inline-flex min-h-[44px] items-center gap-2 text-[14.5px] font-medium text-accent-cyan hover:underline ${focusRing}`;
+
+const field = `min-h-[44px] w-full rounded-xl border border-line-2 bg-black/30 px-3 text-[15px] text-text-1 placeholder:text-text-3 ${focusRing}`;
+
+/** One string per wallet state: a switch, a disconnect or a reconnect each change it. */
+function walletKeyOf(wallet: { isConnected: boolean; walletAddress: string | null }): string {
+  return wallet.isConnected && wallet.walletAddress ? `on:${wallet.walletAddress}` : 'off';
+}
 
 export default function DoorsSection({ height, owner }: { height: number; owner: HolderOwner }) {
   const wallet = useGlobalWallet();
@@ -58,9 +74,24 @@ export default function DoorsSection({ height, owner }: { height: number; owner:
   const [list, setList] = useState<DoorListResult | null>(null);
   const [added, setAdded] = useState<PublicDoor[]>([]);
   const [disabled, setDisabled] = useState(false);
-  const [session, setSession] = useState<{ address: string; token: string } | null>(null);
+  const [token, setToken] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+
+  // The session belongs to one wallet on one block. Any change of wallet state or height
+  // clears it (adjusting state on a prop change, during render, as React recommends).
+  const sessionKey = `${walletKeyOf(wallet)}|${height}`;
+  const [seenKey, setSeenKey] = useState(sessionKey);
+  if (seenKey !== sessionKey) {
+    setSeenKey(sessionKey);
+    setToken(null);
+    setVerifyError(null);
+    setVerifying(false);
+  }
+  const currentKey = useRef(sessionKey);
+  useEffect(() => {
+    currentKey.current = sessionKey;
+  }, [sessionKey]);
 
   useEffect(() => {
     if (!flagOn) return;
@@ -76,23 +107,28 @@ export default function DoorsSection({ height, owner }: { height: number; owner:
   if (!flagOn || disabled || list === null || list.kind === 'disabled') return null;
 
   const isHolder = isHolderWallet(wallet, owner);
-  const doors = list.kind === 'ok' ? [...list.doors, ...added.filter((a) => !list.doors.some((d) => d.id === a.id))] : [];
+  const doors = list.kind === 'ok' ? [...list.doors, ...added.filter((a) => a.blockHeight === height && !list.doors.some((d) => d.id === a.id))] : [];
   if (!isHolder && doors.length === 0) return null;
 
-  // A session belongs to the wallet that made it; another wallet sees none.
-  const token = session && session.address === wallet.walletAddress ? session.token : null;
-  const dropSession = () => setSession(null);
+  const sessionLost = (message: string) => {
+    setToken(null);
+    setVerifyError(`The check that you hold this block is no longer accepted: ${message} Check again to continue.`);
+  };
 
   const verify = async () => {
     if (!wallet.walletAddress) return;
-    const address = wallet.walletAddress;
+    const startedFor = sessionKey;
     setVerifying(true);
     setVerifyError(null);
-    const r = await startBlockSession({ height, walletAddress: address, signMessage: wallet.signMessage });
+    const r = await startBlockSession({ height, walletAddress: wallet.walletAddress, signMessage: wallet.signMessage });
+    // A wallet or block change while the wallet was signing voids this answer.
+    if (currentKey.current !== startedFor) return;
     setVerifying(false);
-    if (r.kind === 'ok') setSession({ address, token: r.token });
+    if (r.kind === 'ok') setToken(r.token);
     else setVerifyError(r.message);
   };
+
+  const walletKey = walletKeyOf(wallet);
 
   return (
     <section className="mt-10" data-testid="block-doors" aria-labelledby="block-doors-title">
@@ -119,7 +155,7 @@ export default function DoorsSection({ height, owner }: { height: number; owner:
               token={token}
               onAdded={(d) => setAdded((prev) => [...prev, d])}
               onDisabled={() => setDisabled(true)}
-              onUnauthorized={dropSession}
+              onUnauthorized={sessionLost}
             />
           ) : (
             <div>
@@ -129,13 +165,13 @@ export default function DoorsSection({ height, owner }: { height: number; owner:
               </p>
               <button
                 type="button"
-                className={`${secondaryButton} mt-3`}
+                className={`${secondaryButton} mt-3 ${focusRing}`}
                 onClick={verify}
                 disabled={verifying}
                 data-testid="doors-verify"
               >
                 <KeyRound size={17} strokeWidth={1.75} aria-hidden="true" />
-                {verifying ? 'Waiting for your wallet…' : 'Check that I hold this block · 1 signature'}
+                {verifying ? 'Sign in your wallet…' : 'Check that I hold this block · 1 signature'}
               </button>
               {verifyError && (
                 <p className="mt-2 text-[14px] text-text-1" role="alert" data-testid="doors-verify-error">
@@ -150,8 +186,15 @@ export default function DoorsSection({ height, owner }: { height: number; owner:
       {doors.length > 0 ? (
         <ul className="grid gap-[14px] md:grid-cols-2 md:gap-5" data-testid="doors-list">
           {doors.map((door) => (
-            <li key={door.id}>
-              <DoorCard height={height} door={door} token={token} onDisabled={() => setDisabled(true)} onUnauthorized={dropSession} />
+            // Keyed by the wallet too: a wallet change remounts the card, so no open state or answer survives it.
+            <li key={`${door.id}|${walletKey}`}>
+              <DoorCard
+                height={height}
+                door={door}
+                token={token}
+                onDisabled={() => setDisabled(true)}
+                onUnauthorized={sessionLost}
+              />
             </li>
           ))}
         </ul>
@@ -160,6 +203,18 @@ export default function DoorsSection({ height, owner }: { height: number; owner:
       )}
     </section>
   );
+}
+
+/** False once the component has unmounted, so late answers are dropped. */
+function useAlive() {
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  return alive;
 }
 
 // ── Owner: add a door ─────────────────────────────────────────────────────
@@ -175,12 +230,19 @@ function AddDoorForm({
   token: string;
   onAdded: (door: PublicDoor) => void;
   onDisabled: () => void;
-  onUnauthorized: () => void;
+  onUnauthorized: (message: string) => void;
 }) {
   const [parcel, setParcel] = useState('');
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const parcelRef = useRef<HTMLInputElement>(null);
+  const alive = useAlive();
+
+  // The form appears right after the check succeeds, in place of the button that had focus.
+  useEffect(() => {
+    parcelRef.current?.focus();
+  }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -192,6 +254,7 @@ function AddDoorForm({
     setBusy(true);
     setMessage(null);
     const r = await createDoor({ height, token, parcelTxIndex: n, label: label.trim() || 'Door' });
+    if (!alive.current) return;
     setBusy(false);
     if (r.kind === 'ok') {
       onAdded(r.door);
@@ -200,8 +263,9 @@ function AddDoorForm({
       setMessage(`Door added on parcel ${r.door.parcelTxIndex}.`);
     } else if (r.kind === 'disabled') {
       onDisabled();
+    } else if (r.kind === 'unauthorized') {
+      onUnauthorized(r.message);
     } else {
-      if (r.kind === 'unauthorized') onUnauthorized();
       setMessage(r.message);
     }
   };
@@ -213,6 +277,7 @@ function AddDoorForm({
         <label className="grid gap-1 text-[13px] text-text-2">
           Parcel
           <input
+            ref={parcelRef}
             className={field}
             type="number"
             inputMode="numeric"
@@ -236,7 +301,7 @@ function AddDoorForm({
           />
         </label>
       </div>
-      <button type="submit" className={`${secondaryButton} mt-3`} disabled={busy} data-testid="doors-add-submit">
+      <button type="submit" className={`${secondaryButton} mt-3 ${focusRing}`} disabled={busy} data-testid="doors-add-submit">
         {busy ? 'Adding…' : 'Add a door'}
       </button>
       {message && (
@@ -261,19 +326,32 @@ function DoorCard({
   door: PublicDoor;
   token: string | null;
   onDisabled: () => void;
-  onUnauthorized: () => void;
+  onUnauthorized: (message: string) => void;
 }) {
   const wallet = useGlobalWallet();
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<KnockPhase | null>(null);
   const [result, setResult] = useState<KnockResult | null>(null);
   const [logVersion, setLogVersion] = useState(0);
+  const alive = useAlive();
+  const closed = door.enabled === false;
 
   const doKnock = async () => {
     if (!wallet.walletAddress) return;
-    setBusy(true);
-    const r = await knock({ height, doorId: door.id, visitorAddress: wallet.walletAddress, signMessage: wallet.signMessage });
-    setBusy(false);
+    setResult(null);
+    setPhase('asking');
+    const r = await knock({
+      height,
+      doorId: door.id,
+      visitorAddress: wallet.walletAddress,
+      signMessage: wallet.signMessage,
+      onPhase: (p) => {
+        if (alive.current) setPhase(p);
+      },
+    });
+    // The card remounts on any wallet change, so an answer for an earlier wallet lands here and is dropped.
+    if (!alive.current) return;
+    setPhase(null);
     if (r.kind === 'disabled') {
       onDisabled();
       return;
@@ -290,14 +368,18 @@ function DoorCard({
       className="flex min-w-0 flex-col rounded-[20px] border border-line-1 bg-surface-1 p-5 md:p-6"
       data-testid="door-card"
       data-door-id={door.id}
-      data-door-state={open ? 'open' : 'locked'}
+      data-door-state={closed ? 'closed' : open ? 'open' : 'locked'}
     >
       <div className="flex items-start gap-4">
-        <DoorVisual open={open} />
+        <DoorVisual open={open && !closed} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="min-w-0 break-words text-[17px] font-semibold text-text-1">{door.label}</h3>
-            {open ? (
+            {closed ? (
+              <Chip tone="neutral" small chip="door" state="closed">
+                Closed by the holder
+              </Chip>
+            ) : open ? (
               <Chip tone="ok" small chip="door" state="open" dot>
                 Open for you
               </Chip>
@@ -311,25 +393,41 @@ function DoorCard({
         </div>
       </div>
 
-      <div className="mt-4">
-        {wallet.isConnected && wallet.walletAddress ? (
-          <button type="button" className={secondaryButton} onClick={doKnock} disabled={busy} data-testid="door-knock">
-            {open ? <DoorOpen size={17} strokeWidth={1.75} aria-hidden="true" /> : <DoorClosed size={17} strokeWidth={1.75} aria-hidden="true" />}
-            {busy ? 'Knocking… check your wallet' : 'Knock'}
-          </button>
-        ) : (
-          <button type="button" className={linkButton} onClick={() => openWalletModal()} data-testid="door-connect">
-            <Wallet size={16} strokeWidth={1.75} aria-hidden="true" />
-            Connect a wallet to knock
-          </button>
-        )}
-      </div>
+      {!closed && (
+        <div className="mt-4">
+          {wallet.isConnected && wallet.walletAddress ? (
+            <button
+              type="button"
+              className={`${secondaryButton} ${focusRing}`}
+              onClick={doKnock}
+              disabled={phase !== null}
+              aria-label={phase ? `${PHASE_LINE[phase]} ${door.label}` : `Knock on ${door.label}`}
+              data-testid="door-knock"
+            >
+              {open ? <DoorOpen size={17} strokeWidth={1.75} aria-hidden="true" /> : <DoorClosed size={17} strokeWidth={1.75} aria-hidden="true" />}
+              {phase ? PHASE_LINE[phase] : 'Knock'}
+            </button>
+          ) : (
+            <button type="button" className={linkButton} onClick={() => openWalletModal()} data-testid="door-connect">
+              <Wallet size={16} strokeWidth={1.75} aria-hidden="true" />
+              Connect a wallet to knock
+            </button>
+          )}
+        </div>
+      )}
 
-      <div aria-live="polite">
-        {result && <KnockAnswer result={result} />}
-      </div>
+      <div aria-live="polite">{result && <KnockAnswer result={result} doorLabel={door.label} />}</div>
 
-      {token && <DoorLog height={height} doorId={door.id} token={token} version={logVersion} onUnauthorized={onUnauthorized} />}
+      {token && (
+        <DoorLog
+          height={height}
+          door={door}
+          token={token}
+          version={logVersion}
+          onUnauthorized={onUnauthorized}
+          onDisabled={onDisabled}
+        />
+      )}
     </article>
   );
 }
@@ -354,14 +452,15 @@ function DoorVisual({ open }: { open: boolean }) {
   );
 }
 
-function KnockAnswer({ result }: { result: KnockResult }) {
+function KnockAnswer({ result, doorLabel }: { result: KnockResult; doorLabel: string }) {
   if (result.kind === 'opened') {
     const r = result.receipt;
     return (
       <div className="mt-3" data-testid="door-answer" data-answer="opened">
-        <p className="text-[15px] font-medium text-ok-text">{OPENED_LINE[result.authMethod as keyof typeof OPENED_LINE] ?? 'Opened'}</p>
+        <p className="text-[15px] font-medium text-ok-text">{OPENED_LINE[result.authMethod] ?? 'Opened'}</p>
         <p className="mt-1 text-[13px] text-text-2">This visit was written to the door&apos;s log:</p>
         <LogRow
+          doorLabel={doorLabel}
           entry={{
             occurredAt: r.occurredAt,
             visitorAddress: r.visitorAddress,
@@ -381,13 +480,14 @@ function KnockAnswer({ result }: { result: KnockResult }) {
       <div className="mt-3" data-testid="door-answer" data-answer="refused">
         <p className="text-[15px] font-medium text-text-1">{REFUSED_LINE}</p>
         {result.reason && <p className="mt-1 text-[13px] text-text-2">The server said: {result.reason}</p>}
-        <p className="mt-1 text-[13px] text-text-2">The refusal was signed and logged too.</p>
+        <p className="mt-1 text-[13px] text-text-2">{REFUSED_LOGGED}</p>
       </div>
     );
   }
   if (result.kind === 'error') {
+    // Announced by the surrounding aria-live region; no role=alert inside it.
     return (
-      <p className="mt-3 text-[14px] text-text-1" role="alert" data-testid="door-answer" data-answer="error">
+      <p className="mt-3 text-[14px] text-text-1" data-testid="door-answer" data-answer="error">
         {result.message}
       </p>
     );
@@ -400,21 +500,33 @@ type RowEntry = Pick<
   'occurredAt' | 'visitorAddress' | 'decision' | 'seq' | 'knockMessage' | 'visitorSignature' | 'entryHash' | 'prevHash'
 >;
 
-function LogRow({ entry }: { entry: RowEntry }) {
+function LogRow({ entry, doorLabel }: { entry: RowEntry; doorLabel: string }) {
   const opened = entry.decision === 'allow';
   return (
     <div className="mt-2 rounded-xl border border-line-1 bg-black/20 p-3" data-testid="door-log-row" data-decision={opened ? 'opened' : 'refused'}>
       <p className="flex flex-wrap gap-x-3 gap-y-1 text-[13.5px] text-text-1">
         <span className="font-mono text-text-2">#{entry.seq}</span>
         <span>{logTime(entry.occurredAt)}</span>
-        <span className="font-mono" title={entry.visitorAddress}>
-          {shortAddress(entry.visitorAddress)}
-        </span>
+        <span className="font-mono">{shortAddress(entry.visitorAddress)}</span>
         <span className={opened ? 'text-ok-text' : 'text-text-1'}>{opened ? 'opened' : 'refused'}</span>
       </p>
       <details className="mt-1">
-        <summary className="inline-flex min-h-[44px] cursor-pointer items-center text-[13.5px] text-accent-cyan">Signature</summary>
+        {/* display: list-item keeps the native disclosure triangle; py-3 + leading-5 = 44 px. */}
+        <summary className={`cursor-pointer rounded-md py-3 text-[13.5px] leading-5 text-accent-cyan ${focusRing}`} data-testid="door-log-summary">
+          Signature
+          <span className="sr-only">
+            {' '}
+            of visit #{entry.seq} on {doorLabel}
+          </span>
+        </summary>
         <div className="mt-1 space-y-2 text-[12.5px] text-text-2">
+          <p>Wallet address:</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <pre className="min-w-0 flex-1 whitespace-pre-wrap break-all rounded-lg bg-black/30 p-2 font-mono text-text-1" data-testid="door-log-address">
+              {entry.visitorAddress}
+            </pre>
+            <CopyButton text={entry.visitorAddress} label="address" iconOnly />
+          </div>
           <p>Signed message:</p>
           <pre className="whitespace-pre-wrap break-all rounded-lg bg-black/30 p-2 font-mono text-text-1" data-testid="door-log-message">
             {entry.knockMessage}
@@ -440,32 +552,36 @@ function LogRow({ entry }: { entry: RowEntry }) {
 
 function DoorLog({
   height,
-  doorId,
+  door,
   token,
   version,
   onUnauthorized,
+  onDisabled,
 }: {
   height: number;
-  doorId: string;
+  door: PublicDoor;
   token: string;
   version: number;
-  onUnauthorized: () => void;
+  onUnauthorized: (message: string) => void;
+  onDisabled: () => void;
 }) {
   const [log, setLog] = useState<LogResult | null>(null);
+  const alive = useAlive();
 
   useEffect(() => {
     let live = true;
-    void fetchDoorLog({ height, doorId, token }).then((r) => {
-      if (!live) return;
-      if (r.kind === 'unauthorized') onUnauthorized();
-      setLog(r);
+    void fetchDoorLog({ height, doorId: door.id, token }).then((r) => {
+      if (!live || !alive.current) return;
+      if (r.kind === 'unauthorized') onUnauthorized(r.message);
+      else if (r.kind === 'disabled') onDisabled();
+      else setLog(r);
     });
     return () => {
       live = false;
     };
-    // onUnauthorized is a fresh closure each render; the fetch depends on the door, the token and the version only.
+    // The callbacks are fresh closures each render; the read depends on the door, the token and the version only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [height, doorId, token, version]);
+  }, [height, door.id, token, version]);
 
   return (
     <div className="mt-5 border-t border-line-1 pt-4" data-testid="door-log">
@@ -484,8 +600,13 @@ function DoorLog({
       </div>
       {log === null && <p className="mt-2 text-[13.5px] text-text-2">Loading the log…</p>}
       {log?.kind === 'ok' && log.logs.length === 0 && <p className="mt-2 text-[13.5px] text-text-2">No visits yet.</p>}
-      {log?.kind === 'ok' && [...log.logs].reverse().map((entry) => <LogRow key={entry.id} entry={entry} />)}
-      {(log?.kind === 'error' || log?.kind === 'unauthorized') && (
+      {log?.kind === 'ok' && log.total > log.logs.length && (
+        <p className="mt-2 text-[13px] text-text-2" data-testid="door-log-count">
+          The newest {log.logs.length} of {log.complete ? log.total : `more than ${log.total}`} visits, newest first.
+        </p>
+      )}
+      {log?.kind === 'ok' && log.logs.map((entry) => <LogRow key={entry.id} entry={entry} doorLabel={door.label} />)}
+      {log?.kind === 'error' && (
         <p className="mt-2 text-[13.5px] text-text-1" role="alert">
           The log could not be read: {log.message}
         </p>
