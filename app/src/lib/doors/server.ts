@@ -19,7 +19,8 @@ import crypto from 'crypto';
 import { NextResponse, type NextRequest } from 'next/server';
 import prisma from '@/lib/prisma';
 import { sanitizeString } from '@/lib/api-helpers';
-import { verifyBip322Signature } from '@/lib/bip322-verify';
+// The site's tolerant, fail-closed wrapper (base64, hex, base64url, wrapped), as /session/verify and /auth/verify use.
+import { verifyBip322 } from '@/lib/bip322';
 import { requireLiveBlockOwner } from '@/lib/ownership-gate';
 import type { SystemKey } from '@/lib/block-event-core';
 import {
@@ -785,7 +786,7 @@ export async function openDoor(
   }
 
   // 3. Verify visitor BIP-322 signature over exact `knockMessage` before spending the nonce.
-  if (!verifyBip322Signature(normalizedVisitor, knockMessage, visitorSignature)) {
+  if (!verifyBip322(normalizedVisitor, knockMessage, visitorSignature)) {
     return { ok: false, status: 401, error: 'Invalid visitor BIP-322 signature', code: 'invalid_signature' };
   }
 
@@ -866,7 +867,7 @@ export async function openDoor(
           passId: pass.passId,
           expiresAt: pass.expiresAt,
         });
-        passSignatureValid = verifyBip322Signature(
+        passSignatureValid = verifyBip322(
           staticCheck.normalizedOwnerAddress,
           canonicalPassText,
           pass.ownerSignature
