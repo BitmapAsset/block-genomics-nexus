@@ -27,6 +27,7 @@
  */
 
 import { getInscriptionOwner } from '@/lib/ownership-sync';
+import { peekAgreedHolder } from '@/lib/onchain/owner-freshness';
 
 const TTL_MS = 5 * 60 * 1000;
 
@@ -54,7 +55,8 @@ const MAX_ENTRIES = 5_000;
  */
 const MAX_PENDING_WARMS = 16;
 
-type Entry = { address: string | null; ts: number };
+/** `satpoint`: the output the sources agreed the inscription sits on, kept only beside the same holder. */
+type Entry = { address: string | null; ts: number; satpoint?: string | null };
 
 const cache = new Map<string, Entry>();
 const inFlight = new Set<string>();
@@ -81,13 +83,27 @@ function readFresh(inscriptionId: string, now: number): Entry | undefined {
   return hit;
 }
 
-function store(inscriptionId: string, address: string | null, now: number): void {
+/**
+ * The output behind `address`, from the check that just named it (memory only).
+ * Null when that check's holder is not `address` (a newer check landed in
+ * between), so an output is never shown beside a holder it does not belong to.
+ */
+export function agreedSatpoint(inscriptionId: string, address: string): string | null {
+  try {
+    const agreed = typeof peekAgreedHolder === 'function' ? peekAgreedHolder(inscriptionId) : null;
+    return agreed && agreed.address === address ? agreed.satpoint : null;
+  } catch {
+    return null;
+  }
+}
+
+function store(inscriptionId: string, address: string | null, now: number, satpoint: string | null = null): void {
   if (cache.size >= MAX_ENTRIES && !cache.has(inscriptionId)) {
     // Map preserves insertion order, so the first key is the oldest write.
     const oldest = cache.keys().next();
     if (!oldest.done) cache.delete(oldest.value);
   }
-  cache.set(inscriptionId, { address, ts: now });
+  cache.set(inscriptionId, { address, ts: now, satpoint: address !== null ? satpoint : null });
 }
 
 /**
@@ -116,7 +132,8 @@ function scheduleWarm(inscriptionId: string): void {
   inFlight.add(inscriptionId);
   const work = (async () => {
     try {
-      store(inscriptionId, await getInscriptionOwner(inscriptionId, 'display'), Date.now());
+      const address = await getInscriptionOwner(inscriptionId, 'display');
+      store(inscriptionId, address, Date.now(), address !== null ? agreedSatpoint(inscriptionId, address) : null);
     } catch {
       // Leave it cold rather than caching the failure: storing null here would
       // read back as "no owner", and a thrown lookup cannot tell an unowned
@@ -142,6 +159,11 @@ export interface PublicOwnerResult {
    * with this, never with a later check of another caller.
    */
   checkedAt?: string;
+  /**
+   * `<txid>:<vout>:<offset>` of the output the sources agreed holds the
+   * inscription, from the same check as `address`. Absent when unknown.
+   */
+  satpoint?: string;
 }
 
 /**
@@ -154,7 +176,14 @@ export function lookupOwnerForRender(inscriptionId: string | null): PublicOwnerR
   if (!inscriptionId) return { address: null, pending: false };
 
   const hit = readFresh(inscriptionId, Date.now());
-  if (hit) return { address: hit.address, pending: false, checkedAt: new Date(hit.ts).toISOString() };
+  if (hit) {
+    return {
+      address: hit.address,
+      pending: false,
+      checkedAt: new Date(hit.ts).toISOString(),
+      ...(hit.address !== null && hit.satpoint ? { satpoint: hit.satpoint } : {}),
+    };
+  }
 
   scheduleWarm(inscriptionId);
   return { address: null, pending: true };

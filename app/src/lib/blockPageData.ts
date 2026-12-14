@@ -119,6 +119,12 @@ export interface BlockOwnership {
    * unclaimed block (no lookup is started) or when the database was down.
    */
   deed?: DeedCheck;
+  /**
+   * `<txid>:<vout>:<offset>` of the output the two sources agreed holds the
+   * deed, from the same check as `onChainOwner`. Set only beside a shown
+   * holder; absent when unknown.
+   */
+  holderSatpoint?: string;
 }
 
 /** The deed rule's answer as the page used it. */
@@ -297,7 +303,12 @@ function stillResolving(deed: CanonicalDeed): boolean {
 export function resolveDeedOwnership(
   record: { ownerAddress: string | null; inscriptionId: string | null },
   deed: CanonicalDeed,
-  holderFor: (inscriptionId: string) => { address: string | null; pending: boolean; checkedAt?: string },
+  holderFor: (inscriptionId: string) => {
+    address: string | null;
+    pending: boolean;
+    checkedAt?: string;
+    satpoint?: string;
+  },
   availabilityFor: (inscriptionId: string) => {
     chain: DeedAvailability['chain'];
     checkedAt: string | null;
@@ -335,6 +346,7 @@ export function resolveDeedOwnership(
       inSync: address !== null && address === record.ownerAddress,
       indeterminate: address === null,
       checkPending: address === null && pending,
+      ...(address !== null && held.satpoint ? { holderSatpoint: held.satpoint } : {}),
       availability: supersededFailure
         ? {
             chain: 'ok',

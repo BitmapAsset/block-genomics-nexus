@@ -47,6 +47,7 @@ export default function DeedCard({
   status,
   holder = false,
   now = Date.now(),
+  proofLink = false,
 }: {
   data: BlockPageData;
   status: DeedStatus | null;
@@ -54,6 +55,8 @@ export default function DeedCard({
   holder?: boolean;
   /** The page's clock, for the age on the holder line. */
   now?: number;
+  /** Show the "Check it yourself" link to /block/<height>/proof (off by default; see showProofLink). */
+  proofLink?: boolean;
 }) {
   const { ownership, height } = data;
 
@@ -249,6 +252,15 @@ export default function DeedCard({
             {inscription.label}
             <ArrowUpRight size={14} strokeWidth={1.75} aria-hidden="true" />
             {outage && <span className="text-text-3">(may be out of date)</span>}
+          </a>
+        </div>
+      )}
+
+      {proofLink && (
+        <div className={inscription ? '' : 'mt-auto pt-3'}>
+          <a href={`/block/${height}/proof`} className={linkCls} data-testid="deed-proof-link">
+            Check it yourself
+            <ArrowUpRight size={14} strokeWidth={1.75} aria-hidden="true" />
           </a>
         </div>
       )}

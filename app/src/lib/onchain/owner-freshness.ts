@@ -261,6 +261,18 @@ export async function resolveInscriptionOwnerAddress(
 }
 
 /**
+ * The holder and the output (`<txid>:<vout>:<offset>`) the latest check for an
+ * inscription agreed on, read from memory only: never a request. Null when the
+ * latest check named no holder. The render cache reads it right after its own
+ * check, so the output it keeps belongs to the holder it keeps
+ * (lib/publicOwnerLookup.ts compares the two addresses).
+ */
+export function peekAgreedHolder(inscriptionId: string): { address: string; satpoint: string } | null {
+  const owner = observations.get(inscriptionId)?.owner;
+  return owner ? { address: owner.address, satpoint: owner.satpoint } : null;
+}
+
+/**
  * Drop the stored observation for an inscription.
  *
  * Called once a transfer has been processed: a new on-chain owner has just been
