@@ -8,7 +8,7 @@
  * `generateGenome`), so every state here is one the server can produce:
  *   - each state's rows and labels (agreeing, one source, sources disagree,
  *     stale, registry behind, no deed, unclaimed, Bitcoin unreachable);
- *   - green only on the reducer's fresh-agreement states, only on the holder row;
+ *   - green only on the reducer's verified state, only on the holder row;
  *   - the genome command, run through node's crypto, gives the value shown;
  *   - copy buttons copy the exact command; one [data-primary];
  *   - the deed card links here only with the flag on; unmined heights 404.
@@ -242,16 +242,19 @@ describe('proof page rows and labels', () => {
     expectNoGreen(html);
   });
 
-  it('two sources agree on a holder the record does not have: holder green, record catching up (not green)', () => {
+  it('two sources agree on a holder the record does not have: neutral like the block page, record catching up', () => {
     const { status, rows, html } = view(STATES[4][1]());
     expect(status?.key).toBe('registry-behind');
-    expect(row(rows, 'holder').value).toBe(BUYER);
-    expect(row(rows, 'holder').tone).toBe('verified');
+    const holder = row(rows, 'holder');
+    expect(holder.value).toBe(BUYER);
+    expect(holder.label).toBe('two-sources');
+    expect(holder.tone).toBe('neutral');
+    expect(holder.detail).toContain("This site's record still names another address (record catching up).");
     const record = row(rows, 'record');
     expect(record.value).toBe(HOLDER);
     expect(record.tone).toBe('neutral');
     expect(record.detail).toContain('Record catching up');
-    expect(count(html, 'data-tone="ok"')).toBe(1);
+    expectNoGreen(html);
   });
 
   it('no deed: says so, no holder row, never green', () => {

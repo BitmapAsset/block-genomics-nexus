@@ -13,9 +13,10 @@ import { formatChainTime, type DeedStatus } from '../deed-status';
  *   site-record  this site's own record; Bitcoin does not hold it.
  *
  * Colour comes from the block page's reducer (`deedStatus`), never from a rule
- * of its own: the holder row is green only on the reducer's `verified` and
- * `registry-behind` states (both mean a fresh two-host agreement with no failed
- * check since; they differ only in the site's record, which its own row shows).
+ * of its own: the holder row is green only on the reducer's `verified` state,
+ * so this page is never greener than the block page. On `registry-behind` the
+ * two sources agree (label "Two sources agree") but the row stays neutral and
+ * says the site's record still names another address.
  */
 
 export type ProofLabel = 'on-bitcoin' | 'computed' | 'two-sources' | 'site-record';
@@ -216,12 +217,15 @@ function holderRow(data: BlockPageData, status: DeedStatus | null): ProofRow | n
       detail:
         (names.length >= 2 ? `${joinNames(names)} agreed` : 'Two sources agreed') +
         (at ? ` at ${formatChainTime(at)}` : '') +
-        '. If two sources ever disagree, or only one answers, this site names no holder.',
+        '. If two sources ever disagree, or only one answers, this site names no holder.' +
+        (key === 'registry-behind'
+          ? " This site's record still names another address (record catching up)."
+          : ''),
       note: sp
         ? `This checks where the deed sits now: output ${sp[1]}:${sp[2]} pays this address and is unspent. The path from the first inscription to this output was traced by our servers; you can follow it hop by hop with any ordinals explorer. If a command shows "spent":true, the deed has moved since this check: reload the page.`
         : 'The exact output was not kept with this check, so only the explorer link is offered. Reload the page later for the commands.',
       checks,
-      tone: 'verified',
+      tone: key === 'verified' ? 'verified' : 'neutral',
     };
   }
 
