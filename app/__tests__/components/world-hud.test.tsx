@@ -9,6 +9,8 @@ import path from 'path';
 import * as React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import WorldHud, { type WorldHudProps } from '@/components/nexus/hud/WorldHud';
+import { HINT_STORAGE_KEY } from '@/components/nexus/hud/OnboardingHint';
+import GameHUD from '@/components/nexus/GameHUD';
 import { createTelemetry } from '@/components/nexus/hud/telemetry';
 import { worldScaleChip } from '@/components/nexus/hud/scale';
 
@@ -237,5 +239,278 @@ describe('a neutral HUD', () => {
       for (const s of styles) expect(s).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);
       expect(src).not.toMatch(/bg-bitcoin|primaryButton/);
     }
+  });
+});
+
+describe('hotkeys, desktop keycaps, and GameHUD separation', () => {
+  beforeEach(() => {
+    window.sessionStorage.setItem(HINT_STORAGE_KEY, '1');
+  });
+
+  it('renders 1, 2, 3, T keycap badges on desktop only', () => {
+    const { container, rerender } = render(<WorldHud {...props({ phone: false, viewMode: 'flyover' })} />);
+    const desktopBadges = Array.from(container.querySelectorAll('kbd')).map((k) => k.textContent);
+    expect(desktopBadges).toEqual(['1', '2', '3', 'T']);
+
+    rerender(<WorldHud {...props({ phone: true, viewMode: 'flyover' })} />);
+    expect(container.querySelectorAll('kbd').length).toBe(0);
+  });
+
+  it('routes 1, 2, 3, T, ?, and H hotkeys to the right callbacks', () => {
+    const p = props({ viewMode: 'flyover', autoTour: true, phone: false });
+    const { rerender } = render(<WorldHud {...p} />);
+
+    fireEvent.keyDown(window, { code: 'Digit1', key: '1' });
+    expect(p.onViewMode).toHaveBeenLastCalledWith('flyover');
+
+    fireEvent.keyDown(window, { code: 'Digit2', key: '2' });
+    expect(p.onViewMode).toHaveBeenLastCalledWith('street');
+
+    fireEvent.keyDown(window, { code: 'Digit3', key: '3' });
+    expect(p.onViewMode).toHaveBeenLastCalledWith('isometric');
+
+    rerender(<WorldHud {...p} viewMode="isometric" />);
+    fireEvent.keyDown(window, { code: 'Digit3', key: '3' });
+    expect(p.onViewMode).toHaveBeenLastCalledWith('heights');
+
+    rerender(<WorldHud {...p} viewMode="heights" />);
+    fireEvent.keyDown(window, { code: 'Digit3', key: '3' });
+    expect(p.onViewMode).toHaveBeenLastCalledWith('dna');
+
+    rerender(<WorldHud {...p} viewMode="dna" />);
+    fireEvent.keyDown(window, { code: 'Digit3', key: '3' });
+    expect(p.onViewMode).toHaveBeenLastCalledWith('flat');
+
+    rerender(<WorldHud {...p} viewMode="flat" />);
+    fireEvent.keyDown(window, { code: 'Digit3', key: '3' });
+    expect(p.onViewMode).toHaveBeenLastCalledWith('isometric');
+
+    fireEvent.keyDown(window, { code: 'KeyT', key: 't' });
+    expect(p.onAutoTour).toHaveBeenLastCalledWith(false);
+
+    fireEvent.keyDown(window, { code: 'Slash', key: '?', shiftKey: true });
+    expect(screen.getByTestId('world-controls-legend')).toBeTruthy();
+    fireEvent.keyDown(window, { code: 'KeyH', key: 'h' });
+    expect(screen.queryByTestId('world-controls-legend')).toBeNull();
+  });
+
+  it('ignores 2 (Walk) hotkey on phones', () => {
+    const p = props({ phone: true, viewMode: 'flyover' });
+    render(<WorldHud {...p} />);
+    fireEvent.keyDown(window, { code: 'Digit2', key: '2' });
+    expect(p.onViewMode).not.toHaveBeenCalled();
+  });
+
+  it('GameHUD drops #00cc44, uses #FFB84D and #38E8FF, and does not share a corner with WorldHud', () => {
+    const gameHudSrc = fs.readFileSync(
+      path.join(__dirname, '../../src/components/nexus/GameHUD.tsx'),
+      'utf8',
+    );
+    expect(gameHudSrc.toLowerCase()).not.toContain('#00cc44');
+    expect(gameHudSrc.toLowerCase()).not.toContain('#64c8ff');
+    expect(gameHudSrc).toContain('#FFB84D');
+    expect(gameHudSrc).toContain('#38E8FF');
+
+    const { container } = render(
+      <div>
+        <WorldHud {...props({ viewMode: 'street' })} />
+        <GameHUD
+          blockHeight={840000}
+          walletAddress="player-1"
+          gameState={{
+            score: 120,
+            xp: 250,
+            level: 2,
+            coins: 40,
+            questProgress: JSON.stringify({ q1: { step: 1, completed: false } }),
+            inventory: JSON.stringify(['item-1']),
+          }}
+          quests={[
+            {
+              id: 'q1',
+              name: 'District walk',
+              steps: [
+                { type: 'visit', target: 'plaza', count: 1 },
+                { type: 'collect', target: 'coin', count: 3 },
+              ],
+            },
+          ]}
+          newAchievements={[]}
+          onDismissAchievement={jest.fn()}
+        />
+      </div>,
+    );
+
+    const worldColumn = container.querySelector('[data-testid="world-hud"] > div') as HTMLElement;
+    const gameStats = screen.getByTestId('game-hud-top-right');
+    const gameInventory = screen.getByTestId('game-hud-inventory');
+    const worldHints = screen.getByTestId('world-hints');
+    const controlsTrigger = screen.getByTestId('world-controls-trigger');
+    const controlsTriggerWrap = controlsTrigger.parentElement as HTMLElement;
+
+    // WorldHud controls occupy top-left; GameHUD stats & quests occupy top-right.
+    expect(worldColumn.className).toContain('left-3');
+    expect(worldColumn.className).toContain('top-16');
+    expect(gameStats.className).toContain('top-[108px]');
+    expect(gameStats.className).toContain('right-3');
+    expect(gameStats.className).not.toContain('left-');
+
+    // GameHUD inventory sits above WorldHud's bottom hints.
+    expect(gameInventory.className).toContain('bottom-[124px]');
+    expect(worldHints.className).toContain('bottom-[calc(76px+env(safe-area-inset-bottom))]');
+
+    // Controls trigger lives inside the top-left HUD column below the readouts and scale chip,
+    // clear of top-right GameHUD, the right block panel, and bottom-left overlays.
+    expect(worldColumn.contains(controlsTrigger)).toBe(true);
+    expect(
+      screen.getByTestId('world-scale-chip').compareDocumentPosition(controlsTrigger) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(controlsTriggerWrap.className).not.toContain('bottom-');
+    expect(controlsTriggerWrap.className).not.toContain('right-');
+    expect(controlsTriggerWrap.className).not.toContain('absolute');
+  });
+});
+
+describe('controls legend placement', () => {
+  beforeEach(() => {
+    window.sessionStorage.setItem(HINT_STORAGE_KEY, '1');
+  });
+
+  const classList = (el: Element | null) => (el?.getAttribute('class') ?? '').split(/\s+/);
+
+  it('phone: keeps View max-w-[calc(100%-77px)], puts "?" at the right end of the ruler row below readouts, opens below fitting 360, and preserves keys/Escape/outside click', () => {
+    const p = props({ phone: true });
+    const { rerender } = render(<WorldHud {...p} />);
+    const viewRow = screen.getByRole('group', { name: 'View' });
+    const column = viewRow.parentElement as HTMLElement;
+    const readouts = screen.getByTestId('world-readouts');
+    const chip = screen.getByTestId('world-scale-chip');
+    const rulerSlot = screen.getByTestId('world-ruler-slot');
+    const trigger = screen.getByRole('button', { name: 'Controls (?)' });
+    const wrap = trigger.parentElement as HTMLElement;
+
+    expect(trigger).toBe(screen.getByTestId('world-controls-trigger'));
+    expect(trigger.textContent).toBe('?');
+    expect(trigger.className).toMatch(/min-h-\[(44|48)px\]/);
+    expect(trigger.className).toMatch(/min-w-\[(44|48)px\]/);
+
+    // View group keeps its 77 px clearance for the fullscreen button and does not hold "?".
+    expect(classList(viewRow)).toContain('flex-row');
+    expect(classList(viewRow)).toContain('max-w-[calc(100%-77px)]');
+    expect(viewRow.contains(trigger)).toBe(false);
+
+    // Trigger lives in the HUD column below the readouts, at the right end of the ruler's row.
+    expect(column.contains(trigger)).toBe(true);
+    expect(readouts.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(rulerSlot.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(wrap.parentElement).toBe(rulerSlot.parentElement);
+    expect(wrap.parentElement).toBe(chip.parentElement);
+    expect(classList(wrap.parentElement)).toContain('grid-cols-[minmax(0,1fr)_auto]');
+    expect(classList(wrap)).toContain('col-start-2');
+    expect(classList(wrap)).toContain('justify-self-end');
+    expect(wrap.className).not.toContain('bottom-');
+    expect(wrap.className).not.toContain('absolute');
+
+    // Opening on phone places the panel below the trigger, inside the 360 px viewport.
+    fireEvent.click(trigger);
+    const panel = screen.getByTestId('world-controls-legend');
+    expect(classList(panel)).toContain('absolute');
+    expect(classList(panel)).toContain('top-full');
+    expect(classList(panel)).toContain('right-0');
+    expect(classList(panel)).toContain('mt-2');
+    expect(classList(panel)).toContain('w-[320px]');
+    expect(classList(panel)).toContain('max-w-[calc(100vw-24px)]');
+    expect(panel.className).not.toContain('bottom-');
+
+    // Escape closes and returns focus to "?".
+    screen.getByRole('button', { name: 'Close controls' }).focus();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('world-controls-legend')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // ? and H toggle the legend and return focus to "?".
+    fireEvent.keyDown(window, { code: 'Slash', key: '?', shiftKey: true });
+    expect(screen.getByTestId('world-controls-legend')).toBeTruthy();
+    screen.getByRole('button', { name: 'Close controls' }).focus();
+    fireEvent.keyDown(window, { code: 'KeyH', key: 'h' });
+    expect(screen.queryByTestId('world-controls-legend')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // Outside click closes and returns focus to "?".
+    fireEvent.click(trigger);
+    screen.getByRole('button', { name: 'Close controls' }).focus();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByTestId('world-controls-legend')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // With the tour paused (no ruler slot), "?" stays in the column below the scale chip.
+    rerender(<WorldHud {...p} autoTour={false} />);
+    expect(screen.queryByTestId('world-ruler-slot')).toBeNull();
+    expect(column.contains(screen.getByTestId('world-controls-trigger'))).toBe(true);
+  });
+
+  it('desktop: puts "?" on its own row below the ruler in the 220 px column, opens below to the right, and keeps keys/Escape/outside click intact', () => {
+    render(<WorldHud {...props({ phone: false })} />);
+    const viewRow = screen.getByRole('group', { name: 'View' });
+    const column = viewRow.parentElement as HTMLElement;
+    const readouts = screen.getByTestId('world-readouts');
+    const rulerSlot = screen.getByTestId('world-ruler-slot');
+    const trigger = screen.getByRole('button', { name: 'Controls (?)' });
+    const wrap = trigger.parentElement as HTMLElement;
+
+    expect(viewRow.contains(trigger)).toBe(false);
+    expect(column.contains(trigger)).toBe(true);
+    expect(wrap.parentElement).toBe(column);
+    expect(readouts.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(rulerSlot.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(classList(wrap)).toContain('self-start');
+    expect(classList(wrap)).toContain('relative');
+    expect(wrap.className).not.toContain('absolute');
+    expect(wrap.className).not.toContain('bottom-');
+    expect(wrap.className).not.toContain('right-');
+
+    fireEvent.keyDown(window, { code: 'Slash', key: '?', shiftKey: true });
+    const panel = screen.getByTestId('world-controls-legend');
+    expect(classList(panel)).toContain('absolute');
+    expect(classList(panel)).toContain('top-full');
+    expect(classList(panel)).toContain('left-0');
+    expect(classList(panel)).toContain('mt-2');
+    expect(classList(panel)).toContain('w-[320px]');
+    expect(classList(panel)).toContain('max-w-[calc(100vw-24px)]');
+    expect(panel.className).not.toContain('bottom-');
+
+    screen.getByRole('button', { name: 'Close controls' }).focus();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('world-controls-legend')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.keyDown(window, { code: 'KeyH', key: 'h' });
+    expect(screen.getByTestId('world-controls-legend')).toBeTruthy();
+    screen.getByRole('button', { name: 'Close controls' }).focus();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByTestId('world-controls-legend')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it.each([false, true])('no HUD element pairs a bottom- class with left-3 or right-3, closed or open (phone %s)', (phone) => {
+    render(<WorldHud {...props({ phone })} />);
+    const assertNoBottomCorner = () => {
+      for (const el of Array.from(hud().querySelectorAll('*'))) {
+        const cls = classList(el);
+        const hasBottom = cls.some((c) => c.startsWith('bottom-'));
+        const hasSide = cls.includes('left-3') || cls.includes('right-3');
+        expect(hasBottom && hasSide).toBe(false);
+      }
+    };
+
+    assertNoBottomCorner();
+    if (phone) {
+      expect(classList(screen.getByRole('group', { name: 'View' }))).toContain('max-w-[calc(100%-77px)]');
+    }
+
+    fireEvent.click(screen.getByTestId('world-controls-trigger'));
+    expect(screen.getByTestId('world-controls-legend')).toBeTruthy();
+    assertNoBottomCorner();
   });
 });
