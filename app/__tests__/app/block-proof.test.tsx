@@ -28,7 +28,7 @@ jest.mock('next/navigation', () => ({
 import { createHash } from 'crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, fireEvent, render } from '@testing-library/react';
-import ProofPage from '@/app/(site)/block/[height]/proof/page';
+import ProofPage, { generateMetadata } from '@/app/(site)/block/[height]/proof/page';
 import ProofView from '@/app/(site)/block/[height]/proof/proof-view';
 import CheckIt from '@/app/(site)/block/[height]/proof/check-it';
 import { proofRows, type ProofRow } from '@/app/(site)/block/[height]/proof/proof-rows';
@@ -348,6 +348,17 @@ describe('link from the block page', () => {
     expect(showProofLink({ proof: '1' })).toBe(true);
     process.env.NEXT_PUBLIC_PROOF_PAGE = '1';
     expect(showProofLink(undefined)).toBe(true);
+  });
+
+  it('the proof page is noindex unless the build flag is on, and keeps its canonical', async () => {
+    delete process.env.NEXT_PUBLIC_PROOF_PAGE;
+    const off = await generateMetadata({ params: Promise.resolve({ height: String(HEIGHT) }) });
+    expect(off.robots).toEqual({ index: false, follow: false });
+    expect(off.alternates?.canonical).toBe('/block/720143/proof');
+    process.env.NEXT_PUBLIC_PROOF_PAGE = '1';
+    const on = await generateMetadata({ params: Promise.resolve({ height: String(HEIGHT) }) });
+    expect(on.robots).toBeUndefined();
+    expect(on.alternates?.canonical).toBe('/block/720143/proof');
   });
 
   it('the deed card shows the link only when asked', () => {

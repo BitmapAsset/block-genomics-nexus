@@ -31,6 +31,8 @@ export async function generateMetadata({ params }: { params: Promise<{ height: s
     title: `Check block ${height} yourself | Block Genomics`,
     description: `What Block Genomics says about Bitcoin block ${height}, where each claim comes from, and the commands to check it.`,
     alternates: { canonical: `/block/${height}/proof` },
+    // Hidden from search engines until the page is switched on for everyone.
+    ...(process.env.NEXT_PUBLIC_PROOF_PAGE === '1' ? {} : { robots: { index: false, follow: false } }),
   };
 }
 
