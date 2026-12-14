@@ -20,6 +20,7 @@
 import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { safeErrorText } from '@/lib/safe-text';
 import { rateLimitDurable, type RateCounter, type RateLimitResult } from '@/lib/rate-limit-db';
 import {
   SANDBOX_KEY_PREFIX,
@@ -142,7 +143,7 @@ export async function authenticateSandboxKey(
   } catch (e: unknown) {
     // FAIL-CLOSED on the identity lookup — unlike metering, we must never admit an
     // unverified key just because the database hiccuped.
-    console.warn('[sandbox-keys] lookup failed:', e instanceof Error ? e.message : String(e));
+    console.warn('[sandbox-keys] lookup failed:', safeErrorText(e, 300));
     return { ok: false, status: 503, reason: 'Sandbox key verification temporarily unavailable' };
   }
 
