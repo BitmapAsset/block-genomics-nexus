@@ -32,7 +32,7 @@ export default function CheckIt({ checks, note }: { checks: ProofCheck[]; note?:
                 <CopyButton text={c.command} label="command" iconOnly className={copyCls} />
               </div>
               <p className="mt-1 break-all font-mono text-[12px] text-text-2">
-                <span className="font-sans text-text-3">Expected output: </span>
+                <span className="font-sans text-text-3">You should see: </span>
                 {c.expect}
               </p>
             </div>
