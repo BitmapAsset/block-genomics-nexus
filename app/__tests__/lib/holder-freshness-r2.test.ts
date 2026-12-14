@@ -29,18 +29,22 @@ jest.mock('@/lib/onchain/sat-tracker', () => ({
 import {
   getOwnerAvailability,
   invalidateInscriptionOwner,
+  onInscriptionOwnerInvalidated,
   resolveInscriptionOwnerWithReason,
   __resetOwnerObservations,
 } from '@/lib/onchain/owner-freshness';
 import { lookupOwnerForRender, __resetPublicOwnerLookup } from '@/lib/publicOwnerLookup';
 import { resolveDeedOwnership } from '@/lib/blockPageData';
-import { deedStatus } from '@/app/(site)/block/[height]/deed-status';
+import { deedStatus, isFreshAgreement } from '@/app/(site)/block/[height]/deed-status';
 import type { CanonicalDeed } from '@/lib/onchain/deed';
 
 const T0 = Date.UTC(2026, 11, 14, 12, 0, 0);
 const ID = '314c9f1602a18b54feecc0eca8e5724eea938b57f53df1921743dfb5b5152de5i0';
 const HOLDER = 'bc1pold0wner000000000000000000000000000000000000000000000000001';
 const SP = `${'ab'.repeat(32)}:1:0`;
+const BUYER = 'bc1pstranger000000000000000000000000000000000';
+const TWO = ['esplora:mempool.space', 'esplora:blockstream.info'];
+const MIN = 60_000;
 const canonical: CanonicalDeed = {
   height: 720143,
   inscriptionId: ID,
@@ -91,7 +95,7 @@ it('baseline: a fresh two-host agreement is verified', async () => {
   expect(deedStatus(o, T0).key).toBe('verified');
 });
 
-it('(a) after invalidation the old holder is not served as agreed', async () => {
+it('(a) after invalidation on this server instance, its rendered holder is dropped', async () => {
   agreeing();
   await warm();
   invalidateInscriptionOwner(ID);
@@ -150,4 +154,64 @@ it('(c) a holder with no check time is not fresh', () => {
   );
   expect(o.deed?.checkedAt).toBeNull();
   expect(deedStatus(o, T0).key).not.toBe('verified');
+});
+
+// Review 2 (holder rule), point 1: the page prints deed.checkedAt only, so a fresh lastVerifiedAt must not stand in.
+it('(c) no holder check time beside a fresh lastVerifiedAt is still not verified', () => {
+  const fresh = new Date(T0 - MIN).toISOString();
+  const o = resolveDeedOwnership(
+    record,
+    canonical,
+    () => ({ address: HOLDER, pending: false }),
+    () => ({ chain: 'ok', checkedAt: fresh, lastVerifiedAt: fresh, unavailableSince: null, quorumReason: 'agreed', lastVerifiedOwner: HOLDER, sources: TWO }),
+  );
+  expect(o.deed?.checkedAt).toBeNull();
+  expect(isFreshAgreement(o, T0)).toBe(false);
+  expect(deedStatus(o, T0).key).not.toBe('verified');
+});
+
+// Review 2, point 2: a display read can serve an observation up to 5 min old; the holder is dated by that check.
+it('a holder served from the display cache is dated by its check, and stops being fresh on time', async () => {
+  agreeing();
+  await resolveInscriptionOwnerWithReason(ID, 'display'); // the check, at T0
+  jest.setSystemTime(T0 + 4 * MIN);
+  __resetPublicOwnerLookup(); // render cache cold, display cache still warm
+  mockTrace.mockClear();
+  await warm();
+  expect(mockTrace).not.toHaveBeenCalled(); // served from the display cache, no new check
+  expect(lookupOwnerForRender(ID).checkedAt).toBe(new Date(T0).toISOString());
+  const o = pageView();
+  expect(deedStatus(o, T0 + 4 * MIN).badge).toBe('Verified on Bitcoin · 4 min ago');
+  expect(deedStatus(o, T0 + 15 * MIN - 1000).key).toBe('verified');
+  expect(deedStatus(o, T0 + 15 * MIN + 1000).key).toBe('stale');
+  // The rendered entry ends 5 min after the check, not 5 min after the cache write.
+  jest.setSystemTime(T0 + 5 * MIN + 1000);
+  expect(lookupOwnerForRender(ID).pending).toBe(true);
+});
+
+// Review 2, point 3: a module evaluated twice (dev hot reload) replaces its listener.
+it('a listener registered twice under one key is called once', () => {
+  const fn = jest.fn();
+  onInscriptionOwnerInvalidated('holder-freshness-r2.test', fn);
+  onInscriptionOwnerInvalidated('holder-freshness-r2.test', fn);
+  invalidateInscriptionOwner(ID);
+  expect(fn).toHaveBeenCalledTimes(1);
+  expect(fn).toHaveBeenCalledWith(ID);
+});
+
+// Review 2, point 4: invalidation reaches this server instance only. Another instance that has not heard of the
+// transfer keeps the earlier holder (fresh two-host agreement) while the record already names the buyer.
+it('another instance after a transfer shows the earlier holder as record catching up, neutral, never green', () => {
+  const at = new Date(T0 - MIN).toISOString();
+  const o = resolveDeedOwnership(
+    { ownerAddress: BUYER, inscriptionId: ID },
+    canonical,
+    () => ({ address: HOLDER, pending: false, checkedAt: at }),
+    () => ({ chain: 'ok', checkedAt: at, lastVerifiedAt: at, unavailableSince: null, quorumReason: 'agreed', lastVerifiedOwner: HOLDER, sources: TWO }),
+  );
+  const s = deedStatus(o, T0);
+  expect(s.key).toBe('registry-behind');
+  expect(s.tone).toBe('neutral');
+  expect(s.badge).toBe('Holder on Bitcoin · record catching up');
+  expect(isFreshAgreement(o, T0)).toBe(false);
 });
