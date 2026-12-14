@@ -50,6 +50,19 @@ const OPENED_LINE: Record<Exclude<DoorAuthMethod, 'denied'>, string> = {
 export const REFUSED_LINE = 'Refused: this door opens only for the holder or a wallet the holder allows';
 export const REFUSED_LOGGED = 'Your signed knock was logged as refused.';
 
+const VERIFY_PHASE_LINE: Record<KnockPhase, string> = {
+  asking: 'Starting the check…',
+  signing: 'Sign in your wallet…',
+  checking: 'Checking with Bitcoin…',
+};
+
+/** Says exactly which visits were checked: the whole log, or only the newest ones shown. */
+export function chainLine(count: number, wholeLog: boolean, valid: boolean): string {
+  const which = wholeLog ? (count === 1 ? 'The only visit' : `All ${count} visits`) : `The newest ${count} visits`;
+  const links = count === 1 ? 'its chain link' : 'their chain links';
+  return `${which}; ${links} ${valid ? (count === 1 ? 'checks out' : 'check out') : count === 1 ? 'does not check out' : 'do not check out'}`;
+}
+
 const PHASE_LINE: Record<KnockPhase, string> = {
   asking: 'Knocking…',
   signing: 'Sign in your wallet…',
@@ -75,22 +88,37 @@ export default function DoorsSection({ height, owner }: { height: number; owner:
   const [added, setAdded] = useState<PublicDoor[]>([]);
   const [disabled, setDisabled] = useState(false);
   const [token, setToken] = useState<string | null>(null);
-  const [verifying, setVerifying] = useState(false);
+  const [verifyPhase, setVerifyPhase] = useState<KnockPhase | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
 
   // The session belongs to one wallet on one block. Any change of wallet state or height
   // clears it (adjusting state on a prop change, during render, as React recommends).
   const sessionKey = `${walletKeyOf(wallet)}|${height}`;
   const [seenKey, setSeenKey] = useState(sessionKey);
+  const [seenHeight, setSeenHeight] = useState(height);
   if (seenKey !== sessionKey) {
     setSeenKey(sessionKey);
     setToken(null);
     setVerifyError(null);
-    setVerifying(false);
+    setVerifyPhase(null);
   }
-  const currentKey = useRef(sessionKey);
+  if (seenHeight !== height) {
+    // Another block: drop its doors at once; the list effect reads the new block's.
+    setSeenHeight(height);
+    setList(null);
+    setAdded([]);
+    setDisabled(false);
+  }
+  // Each wallet state (and each block, and unmount) is a new generation: a verify
+  // started in an earlier one is aborted and its answer dropped, even after an
+  // A -> B -> A switch (the key string would match again, the generation does not).
+  const generation = useRef(0);
+  const verifyAbort = useRef<AbortController | null>(null);
   useEffect(() => {
-    currentKey.current = sessionKey;
+    return () => {
+      generation.current += 1;
+      verifyAbort.current?.abort();
+    };
   }, [sessionKey]);
 
   useEffect(() => {
@@ -117,13 +145,24 @@ export default function DoorsSection({ height, owner }: { height: number; owner:
 
   const verify = async () => {
     if (!wallet.walletAddress) return;
-    const startedFor = sessionKey;
-    setVerifying(true);
+    const gen = generation.current;
+    verifyAbort.current?.abort();
+    const ctl = new AbortController();
+    verifyAbort.current = ctl;
+    setVerifyPhase('asking');
     setVerifyError(null);
-    const r = await startBlockSession({ height, walletAddress: wallet.walletAddress, signMessage: wallet.signMessage });
-    // A wallet or block change while the wallet was signing voids this answer.
-    if (currentKey.current !== startedFor) return;
-    setVerifying(false);
+    const r = await startBlockSession({
+      height,
+      walletAddress: wallet.walletAddress,
+      signMessage: wallet.signMessage,
+      signal: ctl.signal,
+      onPhase: (p) => {
+        if (generation.current === gen && !ctl.signal.aborted) setVerifyPhase(p);
+      },
+    });
+    // A wallet or block change (or unmount) while this ran voids its answer.
+    if (generation.current !== gen || ctl.signal.aborted || r.kind === 'aborted') return;
+    setVerifyPhase(null);
     if (r.kind === 'ok') setToken(r.token);
     else setVerifyError(r.message);
   };
@@ -167,11 +206,11 @@ export default function DoorsSection({ height, owner }: { height: number; owner:
                 type="button"
                 className={`${secondaryButton} mt-3 ${focusRing}`}
                 onClick={verify}
-                disabled={verifying}
+                disabled={verifyPhase !== null}
                 data-testid="doors-verify"
               >
                 <KeyRound size={17} strokeWidth={1.75} aria-hidden="true" />
-                {verifying ? 'Sign in your wallet…' : 'Check that I hold this block · 1 signature'}
+                {verifyPhase ? VERIFY_PHASE_LINE[verifyPhase] : 'Check that I hold this block · 1 signature'}
               </button>
               {verifyError && (
                 <p className="mt-2 text-[14px] text-text-1" role="alert" data-testid="doors-verify-error">
@@ -187,7 +226,7 @@ export default function DoorsSection({ height, owner }: { height: number; owner:
         <ul className="grid gap-[14px] md:grid-cols-2 md:gap-5" data-testid="doors-list">
           {doors.map((door) => (
             // Keyed by the wallet too: a wallet change remounts the card, so no open state or answer survives it.
-            <li key={`${door.id}|${walletKey}`}>
+            <li key={`${door.id}|${walletKey}|${height}`}>
               <DoorCard
                 height={height}
                 door={door}
@@ -335,9 +374,16 @@ function DoorCard({
   const [logVersion, setLogVersion] = useState(0);
   const alive = useAlive();
   const closed = door.enabled === false;
+  // The card remounts on any wallet or block change; unmount aborts the knock in flight,
+  // so it never prompts the wallet or posts to /open after the change.
+  const knockAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => knockAbort.current?.abort(), []);
 
   const doKnock = async () => {
     if (!wallet.walletAddress) return;
+    knockAbort.current?.abort();
+    const ctl = new AbortController();
+    knockAbort.current = ctl;
     setResult(null);
     setPhase('asking');
     const r = await knock({
@@ -345,12 +391,12 @@ function DoorCard({
       doorId: door.id,
       visitorAddress: wallet.walletAddress,
       signMessage: wallet.signMessage,
+      signal: ctl.signal,
       onPhase: (p) => {
-        if (alive.current) setPhase(p);
+        if (alive.current && !ctl.signal.aborted) setPhase(p);
       },
     });
-    // The card remounts on any wallet change, so an answer for an earlier wallet lands here and is dropped.
-    if (!alive.current) return;
+    if (!alive.current || ctl.signal.aborted || r.kind === 'aborted') return;
     setPhase(null);
     if (r.kind === 'disabled') {
       onDisabled();
@@ -569,16 +615,15 @@ function DoorLog({
   const alive = useAlive();
 
   useEffect(() => {
-    let live = true;
-    void fetchDoorLog({ height, doorId: door.id, token }).then((r) => {
-      if (!live || !alive.current) return;
+    // Cancelled on unmount and when a new knock bumps `version`.
+    const ctl = new AbortController();
+    void fetchDoorLog({ height, doorId: door.id, token, signal: ctl.signal }).then((r) => {
+      if (ctl.signal.aborted || !alive.current || r.kind === 'aborted') return;
       if (r.kind === 'unauthorized') onUnauthorized(r.message);
       else if (r.kind === 'disabled') onDisabled();
       else setLog(r);
     });
-    return () => {
-      live = false;
-    };
+    return () => ctl.abort();
     // The callbacks are fresh closures each render; the read depends on the door, the token and the version only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [height, door.id, token, version]);
@@ -587,22 +632,14 @@ function DoorLog({
     <div className="mt-5 border-t border-line-1 pt-4" data-testid="door-log">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-[14px] font-semibold text-text-1">Visitor log</h4>
-        {log?.kind === 'ok' &&
-          (log.chainValid ? (
-            <Chip tone="ok" small chip="door-log" state="chain-ok">
-              Chain checks out
-            </Chip>
-          ) : (
-            <Chip tone="warn" small chip="door-log" state="chain-broken">
-              Chain does not check out
-            </Chip>
-          ))}
       </div>
       {log === null && <p className="mt-2 text-[13.5px] text-text-2">Loading the log…</p>}
       {log?.kind === 'ok' && log.logs.length === 0 && <p className="mt-2 text-[13.5px] text-text-2">No visits yet.</p>}
-      {log?.kind === 'ok' && log.total > log.logs.length && (
-        <p className="mt-2 text-[13px] text-text-2" data-testid="door-log-count">
-          The newest {log.logs.length} of {log.complete ? log.total : `more than ${log.total}`} visits, newest first.
+      {log?.kind === 'ok' && log.logs.length > 0 && (
+        <p className="mt-2" data-testid="door-log-chain" data-chain={log.chainValid ? 'ok' : 'broken'}>
+          <Chip tone={log.chainValid ? 'ok' : 'warn'} small chip="door-log" state={log.chainValid ? 'chain-ok' : 'chain-broken'}>
+            {chainLine(log.logs.length, log.wholeLog, log.chainValid)}
+          </Chip>
         </p>
       )}
       {log?.kind === 'ok' && log.logs.map((entry) => <LogRow key={entry.id} entry={entry} doorLabel={door.label} />)}

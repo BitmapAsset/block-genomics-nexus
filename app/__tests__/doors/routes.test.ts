@@ -106,6 +106,7 @@ jest.mock('@/lib/prisma', () => {
         let rows = state.logs.filter((r) => {
           if (where?.doorId !== undefined && r.doorId !== where.doorId) return false;
           if (where?.seq?.gt !== undefined && !(r.seq > where.seq.gt)) return false;
+          if (where?.seq?.lt !== undefined && !(r.seq < where.seq.lt)) return false;
           return true;
         });
         if (orderBy?.seq === 'asc') rows = rows.slice().sort((a, b) => a.seq - b.seq);
@@ -752,5 +753,77 @@ describe('doors API — open flow, policy, crypto, and failure modes', () => {
     expect(JSON.stringify(res.body)).not.toContain('"open":true');
     expect(JSON.stringify(res.body)).not.toContain(FAKE_SECRET);
     expect(mockPrisma.__state.logs).toHaveLength(0);
+  });
+});
+
+describe('GET /log order=desc (newest first, before paging)', () => {
+  async function seedVisits(n: number): Promise<string> {
+    const doorId = await seedDoorViaPost();
+    for (let i = 0; i < n; i++) {
+      const who = i % 2 === 0 ? FAKE_OWNER : FAKE_STRANGER;
+      const knock = await requestKnock(doorId, who);
+      const res: any = await postOpen(
+        makeReq({ visitorAddress: who, knockMessage: knock, visitorSignature: `VALID_SIG_${i}` }),
+        paramsOf({ height: String(BLOCK), doorId })
+      );
+      expect([200, 403]).toContain(res.status);
+    }
+    return doorId;
+  }
+
+  const logUrl = (doorId: string, q: string) => `http://localhost/api/v1/blocks/${BLOCK}/doors/${doorId}/log?${q}`;
+  const readLog = (doorId: string, q: string): Promise<any> =>
+    getLog(makeReq(undefined, { url: logUrl(doorId, q), auth: 'Bearer bg_vfy_fake_owner' }), paramsOf({ height: String(BLOCK), doorId }));
+
+  it('returns the newest rows first, pages with before, and checks the page and its link to the row before it', async () => {
+    const doorId = await seedVisits(7);
+    const first = await readLog(doorId, 'order=desc&limit=3');
+    expect(first.status).toBe(200);
+    expect(first.body.data.logs.map((r: any) => r.seq)).toEqual([7, 6, 5]);
+    expect(first.body.data.chainValid).toBe(true);
+    expect(first.body.data.chainHead).toBe(first.body.data.logs[0].entryHash);
+
+    const second = await readLog(doorId, 'order=desc&limit=3&before=5');
+    expect(second.body.data.logs.map((r: any) => r.seq)).toEqual([4, 3, 2]);
+    expect(second.body.data.chainValid).toBe(true);
+    const last = await readLog(doorId, 'order=desc&limit=3&before=2');
+    expect(last.body.data.logs.map((r: any) => r.seq)).toEqual([1]);
+    expect(last.body.data.chainValid).toBe(true);
+  });
+
+  it('reports a tampered row inside the page, and a broken link to the row before the page', async () => {
+    const doorId = await seedVisits(6);
+    // seq 5 is an owner visit (allow); rewriting it to deny breaks its hash.
+    mockPrisma.__state.logs.find((r: any) => r.seq === 5).decision = 'deny';
+    const inPage = await readLog(doorId, 'order=desc&limit=3');
+    expect(inPage.body.data.chainValid).toBe(false);
+    expect(inPage.body.data.chainError.brokenAt).toBe(5);
+
+    mockPrisma.__state.logs.find((r: any) => r.seq === 5).decision = 'allow';
+    mockPrisma.__state.logs.find((r: any) => r.seq === 3).entryHash = 'sha256:' + 'f'.repeat(64);
+    const link = await readLog(doorId, 'order=desc&limit=3');
+    expect(link.body.data.chainValid).toBe(false);
+    expect(link.body.data.chainError.brokenAt).toBe(4);
+  });
+
+  it('keeps ascending order as the default and rejects mixed or bad paging', async () => {
+    const doorId = await seedVisits(3);
+    const asc = await readLog(doorId, 'limit=2');
+    expect(asc.body.data.logs.map((r: any) => r.seq)).toEqual([1, 2]);
+    expect((await readLog(doorId, 'order=asc&after=1')).body.data.logs.map((r: any) => r.seq)).toEqual([2, 3]);
+    expect((await readLog(doorId, 'order=sideways')).status).toBe(400);
+    expect((await readLog(doorId, 'order=desc&after=1')).status).toBe(400);
+    expect((await readLog(doorId, 'before=2')).status).toBe(400);
+    expect((await readLog(doorId, 'order=desc&before=0')).status).toBe(400);
+    expect((await readLog(doorId, 'order=desc&before=x')).status).toBe(400);
+  });
+
+  it('is owner-only like the ascending mode', async () => {
+    const doorId = await seedVisits(1);
+    const res: any = await getLog(
+      makeReq(undefined, { url: logUrl(doorId, 'order=desc'), auth: 'Bearer bg_vfy_not_owner' }),
+      paramsOf({ height: String(BLOCK), doorId })
+    );
+    expect(res.status).toBe(403);
   });
 });

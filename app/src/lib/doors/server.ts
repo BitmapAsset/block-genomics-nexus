@@ -184,7 +184,7 @@ export interface DoorDb {
       select?: { seq: true; entryHash: true };
     }): Promise<{ seq: number; entryHash: string } | null>;
     findMany(args: {
-      where: { doorId: string; seq?: { gt: number } };
+      where: { doorId: string; seq?: { gt: number } | { lt: number } };
       orderBy: { seq: 'asc' | 'desc' };
       take: number;
     }): Promise<DoorVisitLogDbRow[]>;
@@ -1061,6 +1061,7 @@ export interface DoorLogPageData {
   enabled: true;
   doorId: string;
   blockHeight: number;
+  /** `asc` (default): oldest first, `after` paging. `desc`: newest first, `before` paging. */
   logs: DoorVisitLogEntry[];
   chainValid: boolean;
   chainHead?: string;
@@ -1068,9 +1069,18 @@ export interface DoorLogPageData {
 }
 
 export async function getDoorVisitLogs(
-  input: { blockHeight: number; doorId: string; after: number | null; limit: number },
+  input: {
+    blockHeight: number;
+    doorId: string;
+    after: number | null;
+    limit: number;
+    /** Newest first with `before` paging; the default stays oldest first with `after`. */
+    order?: 'asc' | 'desc';
+    before?: number | null;
+  },
   db: DoorDb = defaultDb()
 ): Promise<ServiceResult<DoorLogPageData>> {
+  if (input.order === 'desc') return getDoorVisitLogsNewestFirst({ ...input, before: input.before ?? null }, db);
   const { blockHeight, doorId, after, limit } = input;
   try {
     const door = await db.parcelDoor.findUnique({
@@ -1125,6 +1135,72 @@ export async function getDoorVisitLogs(
     };
   } catch (err) {
     console.error('[doors] getDoorVisitLogs failed:', err instanceof Error ? err.message : err);
+    return { ok: false, status: 503, error: 'Door visit log unavailable', code: 'service_unavailable' };
+  }
+}
+
+/**
+ * Newest-first page: the `limit` highest `seq` rows below `before` (all rows
+ * when `before` is null), returned in descending `seq`. `chainValid` covers the
+ * rows on this page: each row's hash, `seq` continuity, and the link of the
+ * oldest row to its stored predecessor (or to genesis at `seq` 1). Rows older
+ * than that predecessor are not checked here; the ascending mode checks a
+ * door's log from genesis.
+ */
+async function getDoorVisitLogsNewestFirst(
+  input: { blockHeight: number; doorId: string; limit: number; before: number | null },
+  db: DoorDb
+): Promise<ServiceResult<DoorLogPageData>> {
+  const { blockHeight, doorId, limit, before } = input;
+  try {
+    const door = await db.parcelDoor.findUnique({
+      where: { id: doorId },
+      select: { id: true, blockHeight: true },
+    });
+    if (!door || door.blockHeight !== blockHeight) {
+      return { ok: false, status: 404, error: 'Door not found', code: 'not_found' };
+    }
+
+    const rows = await db.doorVisitLog.findMany({
+      where: { doorId, ...(before !== null ? { seq: { lt: before } } : {}) },
+      orderBy: { seq: 'desc' },
+      take: limit,
+    });
+    const entries = rows.map(toLogEntry);
+    const ascending = [...entries].sort((a, b) => a.seq - b.seq);
+
+    let chain: ReturnType<typeof verifyDoorLogChain>;
+    if (ascending.length === 0) {
+      chain = { ok: true, checked: 0, head: DOOR_GENESIS_PREV_HASH };
+    } else if (ascending[0].seq === 1) {
+      chain = verifyDoorLogChain(ascending);
+    } else {
+      const lowest = ascending[0].seq;
+      const predecessor = await db.doorVisitLog.findFirst({
+        where: { doorId, seq: lowest - 1 },
+        select: { seq: true, entryHash: true },
+      });
+      chain = predecessor
+        ? verifyDoorLogChain(ascending, { prevHash: predecessor.entryHash, seq: lowest })
+        : { ok: false, checked: 0, brokenAt: lowest - 1, reason: `missing predecessor row at seq ${lowest - 1}` };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        enabled: true,
+        doorId,
+        blockHeight,
+        logs: [...ascending].reverse(),
+        chainValid: chain.ok,
+        ...(chain.ok
+          ? { chainHead: chain.head }
+          : { chainError: { brokenAt: chain.brokenAt, reason: chain.reason } }),
+      },
+    };
+  } catch (err) {
+    console.error('[doors] getDoorVisitLogs (newest first) failed:', err instanceof Error ? err.message : err);
     return { ok: false, status: 503, error: 'Door visit log unavailable', code: 'service_unavailable' };
   }
 }

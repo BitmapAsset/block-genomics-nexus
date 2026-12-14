@@ -2,7 +2,12 @@
  * GET /api/v1/blocks/[height]/doors/[doorId]/log
  *
  * Owner-only visit log for a parcel door, returning signed `DoorVisitLog` rows
- * in ascending `seq` order plus the `chainValid` hash-chain verification result.
+ * plus the `chainValid` hash-chain verification result.
+ *
+ * Query: `limit` (1..200, default 100). Default order is ascending `seq` with
+ * `after=<seq>` paging. `order=desc` returns the newest rows first with
+ * `before=<seq>` paging; its `chainValid` covers the rows on that page and their
+ * link to the row before the oldest one.
  * Visitor wallets are never exposed on public endpoints.
  */
 
@@ -76,9 +81,24 @@ export async function GET(
 
   const searchParams = getSearchParams(req);
   const after = parseQueryInt(searchParams?.get('after') ?? null, 0, 2_147_483_647);
+  const before = parseQueryInt(searchParams?.get('before') ?? null, 1, 2_147_483_647);
   const limit = parseQueryInt(searchParams?.get('limit') ?? null, 1, DOOR_LOG_PAGE_MAX);
+  const rawOrder = searchParams?.get('order') ?? null;
+  if (rawOrder !== null && rawOrder !== 'asc' && rawOrder !== 'desc') {
+    return doorError('order must be asc or desc', 400, { headers: rl.headers });
+  }
+  const order: 'asc' | 'desc' = rawOrder === 'desc' ? 'desc' : 'asc';
   if (after === 'bad') {
     return doorError('after must be a non-negative integer seq', 400, { headers: rl.headers });
+  }
+  if (before === 'bad') {
+    return doorError('before must be a positive integer seq', 400, { headers: rl.headers });
+  }
+  if (order === 'desc' && after !== null) {
+    return doorError('after is only allowed with order=asc; use before with order=desc', 400, { headers: rl.headers });
+  }
+  if (order === 'asc' && before !== null) {
+    return doorError('before is only allowed with order=desc', 400, { headers: rl.headers });
   }
   if (limit === 'bad') {
     return doorError(`limit must be an integer from 1 to ${DOOR_LOG_PAGE_MAX}`, 400, {
@@ -91,6 +111,7 @@ export async function GET(
     doorId,
     after,
     limit: limit ?? DEFAULT_LOG_LIMIT,
+    ...(order === 'desc' ? { order, before } : {}),
   });
   if (!res.ok) {
     return doorError(res.error, res.status, { code: res.code, headers: rl.headers });

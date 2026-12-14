@@ -10,7 +10,12 @@
 
 import type { DoorChallengeData, DoorVisitLogEntry, OwnerDoor, PublicDoor } from './types';
 import type { DoorLogPageData, OpenDoorSuccessData } from './server';
-import { DOOR_LOG_PAGE_MAX } from './types';
+
+/** A step stopped because the caller aborted (wallet changed, card gone, block changed). Never shown. */
+export type Aborted = { kind: 'aborted' };
+const ABORTED: Aborted = { kind: 'aborted' };
+const isAbort = (signal: AbortSignal | undefined, err?: unknown) =>
+  signal?.aborted === true || (err instanceof Error && err.name === 'AbortError');
 
 /** The UI flag: on when built with NEXT_PUBLIC_DOORS_UI=1, or for one visit with `?doors=1`. Off by default. */
 export function doorsUiFlagOn(search: string, env: string | undefined = process.env.NEXT_PUBLIC_DOORS_UI): boolean {
@@ -117,7 +122,8 @@ export type KnockResult =
     }
   | { kind: 'refused'; reason: string }
   | { kind: 'disabled' }
-  | { kind: 'error'; message: string };
+  | { kind: 'error'; message: string }
+  | Aborted;
 
 /** Only a 200 carrying a receipt that records this visit as allowed counts as open. */
 function isOpenAnswer(res: Response, body: Envelope<OpenDoorSuccessData> | null): body is Envelope<OpenDoorSuccessData> & { data: OpenDoorSuccessData } {
@@ -143,9 +149,12 @@ export async function knock(input: {
   visitorAddress: string;
   signMessage: (message: string) => Promise<string>;
   onPhase?: (phase: KnockPhase) => void;
+  /** Aborted when the wallet changes or the card goes away: no wallet prompt and no POST after that. */
+  signal?: AbortSignal;
 }): Promise<KnockResult> {
-  const { height, doorId, visitorAddress, signMessage, onPhase } = input;
+  const { height, doorId, visitorAddress, signMessage, onPhase, signal } = input;
 
+  if (signal?.aborted) return ABORTED;
   onPhase?.('asking');
   let chRes: Response;
   try {
@@ -153,10 +162,12 @@ export async function knock(input: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ visitorAddress }),
+      signal,
     });
-  } catch {
-    return { kind: 'error', message: NETWORK };
+  } catch (err) {
+    return isAbort(signal, err) ? ABORTED : { kind: 'error', message: NETWORK };
   }
+  if (signal?.aborted) return ABORTED;
   const ch = await readJson<DoorChallengeData>(chRes);
   if (isDisabled(chRes, ch)) return { kind: 'disabled' };
   if (!chRes.ok || !ch?.success || typeof ch.data?.knockMessage !== 'string') {
@@ -164,17 +175,21 @@ export async function knock(input: {
   }
   const knockMessage = ch.data.knockMessage;
 
+  if (signal?.aborted) return ABORTED;
   onPhase?.('signing');
   let signature: string;
   try {
     signature = await signMessage(knockMessage);
   } catch (err) {
+    if (signal?.aborted) return ABORTED;
     const text = err instanceof Error ? err.message : '';
     return {
       kind: 'error',
       message: text ? `Your wallet did not sign: ${text}. The door did not change.` : 'Your wallet did not sign. The door did not change.',
     };
   }
+  // A wallet change while the wallet prompt was open: the signature is for a wallet no longer here; do not post it.
+  if (signal?.aborted) return ABORTED;
   if (!signature) return { kind: 'error', message: 'Your wallet returned no signature. The door did not change.' };
 
   onPhase?.('checking');
@@ -184,9 +199,10 @@ export async function knock(input: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ visitorAddress, knockMessage, visitorSignature: signature }),
+      signal,
     });
-  } catch {
-    return { kind: 'error', message: NETWORK };
+  } catch (err) {
+    return isAbort(signal, err) ? ABORTED : { kind: 'error', message: NETWORK };
   }
   const open = await readJson<OpenDoorSuccessData>(openRes);
   if (isDisabled(openRes, open)) return { kind: 'disabled' };
@@ -202,37 +218,50 @@ export async function knock(input: {
 
 // ── Owner: verified session, create, log ──────────────────────────────────
 
-export type SessionResult = { kind: 'ok'; token: string } | { kind: 'error'; message: string };
+export type SessionResult = { kind: 'ok'; token: string } | { kind: 'error'; message: string } | Aborted;
 
 /**
  * The account page's verify flow (session/start, one signature, session/verify),
  * scoped to this one block. The token stays in the page's memory only.
+ * `signal`: aborted on a wallet or block change; no wallet prompt and no verify POST after that.
  */
 export async function startBlockSession(input: {
   height: number;
   walletAddress: string;
   signMessage: (message: string) => Promise<string>;
+  onPhase?: (phase: KnockPhase) => void;
+  signal?: AbortSignal;
 }): Promise<SessionResult> {
-  const { height, walletAddress, signMessage } = input;
+  const { height, walletAddress, signMessage, onPhase, signal } = input;
+  if (signal?.aborted) return ABORTED;
   try {
+    onPhase?.('asking');
     const start = await fetch('/api/v1/session/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ walletAddress }),
+      signal,
     });
+    if (signal?.aborted) return ABORTED;
     const startBody = await readJson<{ message: string }>(start);
     if (!start.ok || !startBody?.success || typeof startBody.data?.message !== 'string') {
       return { kind: 'error', message: errorText(start, startBody) };
     }
+    if (signal?.aborted) return ABORTED;
+    onPhase?.('signing');
     let signature: string;
     try {
       signature = await signMessage(startBody.data.message);
     } catch (err) {
+      if (signal?.aborted) return ABORTED;
       const text = err instanceof Error ? err.message : '';
       return { kind: 'error', message: text ? `Your wallet did not sign: ${text}` : 'Your wallet did not sign.' };
     }
+    if (signal?.aborted) return ABORTED;
     if (!signature) return { kind: 'error', message: 'Your wallet returned no signature. Nothing was checked.' };
+    onPhase?.('checking');
     const res = await fetch('/api/v1/session/verify', {
+      signal,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -244,6 +273,7 @@ export async function startBlockSession(input: {
       }),
     });
     const body = await readJson<{ token: string; verifiedBlocks?: number[] }>(res);
+    if (signal?.aborted) return ABORTED;
     if (!res.ok || !body?.success || typeof body.data?.token !== 'string') {
       return { kind: 'error', message: errorText(res, body) };
     }
@@ -251,8 +281,8 @@ export async function startBlockSession(input: {
       return { kind: 'error', message: `Bitcoin did not confirm this wallet holds block ${height}.` };
     }
     return { kind: 'ok', token: body.data.token };
-  } catch {
-    return { kind: 'error', message: NETWORK };
+  } catch (err) {
+    return isAbort(signal, err) ? ABORTED : { kind: 'error', message: NETWORK };
   }
 }
 
@@ -304,48 +334,65 @@ export async function createDoor(input: {
 
 /** How many of the newest visits the owner sees. */
 export const LOG_SHOWN = 50;
-/** Pages of DOOR_LOG_PAGE_MAX read at most to reach the newest visits (10,000 visits). */
-const LOG_MAX_PAGES = 50;
 
 export type LogResult =
-  | { kind: 'ok'; logs: DoorVisitLogEntry[]; total: number; complete: boolean; chainValid: boolean }
+  | {
+      kind: 'ok';
+      /** Newest first. */
+      logs: DoorVisitLogEntry[];
+      /** True when the page reaches the first visit (#1), i.e. it is the whole log. */
+      wholeLog: boolean;
+      /** The server's check of these rows and of the link to the row before them, plus seq/prevHash continuity here. */
+      chainValid: boolean;
+    }
   | { kind: 'unauthorized'; message: string }
   | { kind: 'disabled' }
-  | { kind: 'error'; message: string };
+  | { kind: 'error'; message: string }
+  | Aborted;
+
+/** Newest-first rows must count down by one and each must name the next one's hash as its predecessor. */
+function linksContinue(logs: DoorVisitLogEntry[]): boolean {
+  for (let i = 0; i + 1 < logs.length; i++) {
+    if (logs[i].seq !== logs[i + 1].seq + 1) return false;
+    if (logs[i].prevHash !== logs[i + 1].entryHash) return false;
+  }
+  return true;
+}
 
 /**
- * The route returns visits oldest first (`seq` ascending) with `after` paging,
- * so read forward to the end and keep the newest LOG_SHOWN, newest first.
- * The chain is valid only if every page checked out (each page past the first
- * is checked from its predecessor by the server).
+ * One request: the newest LOG_SHOWN visits, newest first (`order=desc`). The
+ * server checks those rows and their link to the visit before them; the
+ * client re-checks seq and prevHash continuity. Nothing older is read or
+ * claimed. `signal` cancels it (card gone, a new knock, session dropped).
  */
-export async function fetchDoorLog(input: { height: number; doorId: string; token: string }): Promise<LogResult> {
-  let after: number | null = null;
-  let kept: DoorVisitLogEntry[] = [];
-  let total = 0;
-  let chainValid = true;
-  for (let page = 0; page < LOG_MAX_PAGES; page++) {
-    const q = `limit=${DOOR_LOG_PAGE_MAX}${after !== null ? `&after=${after}` : ''}`;
-    let res: Response;
-    try {
-      res = await fetch(`${doorsPath(input.height, input.doorId, 'log')}?${q}`, {
-        headers: { Accept: 'application/json', Authorization: `Bearer ${input.token}` },
-      });
-    } catch {
-      return { kind: 'error', message: NETWORK };
-    }
-    const body = await readJson<DoorLogPageData | { enabled: false; logs: never[]; chainValid: true }>(res);
-    if (res.status === 401 || res.status === 403) return { kind: 'unauthorized', message: errorText(res, body) };
-    if (!res.ok || !body?.success || !body.data) return { kind: 'error', message: errorText(res, body) };
-    if (body.data.enabled !== true) return { kind: 'disabled' };
-    const logs = Array.isArray(body.data.logs) ? body.data.logs : [];
-    total += logs.length;
-    chainValid = chainValid && body.data.chainValid === true;
-    kept = [...kept, ...logs].slice(-LOG_SHOWN);
-    if (logs.length < DOOR_LOG_PAGE_MAX) {
-      return { kind: 'ok', logs: [...kept].reverse(), total, complete: true, chainValid };
-    }
-    after = logs[logs.length - 1].seq;
+export async function fetchDoorLog(input: {
+  height: number;
+  doorId: string;
+  token: string;
+  signal?: AbortSignal;
+}): Promise<LogResult> {
+  const { signal } = input;
+  if (signal?.aborted) return ABORTED;
+  let res: Response;
+  try {
+    res = await fetch(`${doorsPath(input.height, input.doorId, 'log')}?order=desc&limit=${LOG_SHOWN}`, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${input.token}` },
+      signal,
+    });
+  } catch (err) {
+    return isAbort(signal, err) ? ABORTED : { kind: 'error', message: NETWORK };
   }
-  return { kind: 'ok', logs: [...kept].reverse(), total, complete: false, chainValid };
+  const body = await readJson<DoorLogPageData | { enabled: false; logs: never[]; chainValid: true }>(res);
+  if (signal?.aborted) return ABORTED;
+  if (res.status === 401 || res.status === 403) return { kind: 'unauthorized', message: errorText(res, body) };
+  if (!res.ok || !body?.success || !body.data) return { kind: 'error', message: errorText(res, body) };
+  if (body.data.enabled !== true) return { kind: 'disabled' };
+  const logs = Array.isArray(body.data.logs) ? body.data.logs.slice(0, LOG_SHOWN) : [];
+  const ordered = logs.every((e, i) => i === 0 || e.seq < logs[i - 1].seq);
+  return {
+    kind: 'ok',
+    logs,
+    wholeLog: logs.length === 0 || logs[logs.length - 1].seq === 1,
+    chainValid: body.data.chainValid === true && ordered && linksContinue(logs),
+  };
 }
