@@ -11,6 +11,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import prisma from '@/lib/prisma';
 import { encryptApiKey } from '@/lib/key-encryption';
 import { enforceRateLimit } from '@/lib/api-rate-limit';
@@ -45,7 +46,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ guardian: toPublicGuardian(row as unknown as Row) });
   } catch (err: unknown) {
     console.error('[Guardian GET/:id]', err);
-    return NextResponse.json({ error: 'Failed to fetch guardian' }, { status: 500 });
+    return error('Failed to fetch guardian', 500, { cause: err });
   }
 }
 
@@ -77,7 +78,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ guardian: toOwnerGuardian(row as unknown as Row) });
   } catch (err: unknown) {
     console.error('[Guardian POST/:id]', err);
-    return NextResponse.json({ error: 'Failed to read guardian settings' }, { status: 500 });
+    return error('Failed to read guardian settings', 500, { cause: err });
   }
 }
 
@@ -151,7 +152,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return NextResponse.json({ guardian: toOwnerGuardian(updated as unknown as Row) });
   } catch (err: unknown) {
     console.error('[Guardian PATCH]', err);
-    return NextResponse.json({ error: 'Failed to update guardian' }, { status: 500 });
+    return error('Failed to update guardian', 500, { cause: err });
   }
 }
 
@@ -179,6 +180,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
     console.error('[Guardian DELETE]', err);
-    return NextResponse.json({ error: 'Failed to deactivate guardian' }, { status: 500 });
+    return error('Failed to deactivate guardian', 500, { cause: err });
   }
 }

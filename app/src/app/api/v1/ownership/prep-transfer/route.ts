@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
     // guardian on land they no longer owned. An outage is a retryable 503.
     const owns = await requireLiveBlockOwner(walletAddress, blockHeight);
     if (!owns.ok) {
-      return error(owns.reason ?? 'Not the block owner', owns.status);
+      return error(owns.reason ?? 'Not the block owner', owns.status, { expose: true });
     }
 
     // Perform wipe

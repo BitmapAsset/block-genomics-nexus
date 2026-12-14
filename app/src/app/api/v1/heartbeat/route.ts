@@ -14,6 +14,7 @@
 import { NextResponse } from 'next/server';
 import { executeBlockHeartbeat } from '@/lib/bitcoin-heartbeat';
 import { secretMatches } from '@/lib/secret-match';
+import { error } from '@/lib/api-helpers';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -45,10 +46,7 @@ export async function GET(req: Request) {
         : `No new block (still at #${result.blockHeight})`,
     });
   } catch (err: unknown) {
-    console.error('[Bitcoin Heartbeat]', err);
-    return NextResponse.json(
-      { error: 'Heartbeat failed', detail: err instanceof Error ? err.message : undefined },
-      { status: 500 }
-    );
+    // The exception's text goes to the log under the request id, not into the body.
+    return error('Heartbeat failed', 500, { cause: err });
   }
 }

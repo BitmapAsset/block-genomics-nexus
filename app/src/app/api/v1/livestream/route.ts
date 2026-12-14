@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { verifyWalletSignature } from '@/lib/api-helpers';
+import { error, verifyWalletSignature } from '@/lib/api-helpers';
 import { verifySignedAction } from '@/lib/signed-action';
 import { requireLiveBlockOwner } from '@/lib/ownership-gate';
 import { enforceRateLimit } from '@/lib/api-rate-limit';
@@ -83,8 +83,8 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json({ ok: true, embedUrl: embed });
-  } catch {
-    return NextResponse.json({ error: 'Failed to start stream' }, { status: 500 });
+  } catch (err) {
+    return error('Failed to start stream', 500, { cause: err });
   }
 }
 
@@ -138,7 +138,7 @@ export async function DELETE(req: NextRequest) {
     });
 
     return NextResponse.json({ ok: true });
-  } catch {
-    return NextResponse.json({ error: 'Failed to end stream' }, { status: 500 });
+  } catch (err) {
+    return error('Failed to end stream', 500, { cause: err });
   }
 }

@@ -9,7 +9,7 @@ import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { APPEAL_DURATION_HOURS } from '@/lib/protocol';
 import { enforceRateLimit } from '@/lib/api-rate-limit';
-import { verifyWalletSignature } from '@/lib/api-helpers';
+import { error, verifyWalletSignature } from '@/lib/api-helpers';
 import { verifyActionBinding, hashBody } from '@/lib/action-message';
 import { consumeChallenge } from '@/lib/challenges';
 
@@ -166,7 +166,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid action — use "appeal" or "vote"' }, { status: 400 });
   } catch (err) {
     console.error('[Brain Appeal]', err);
-    return NextResponse.json({ error: 'Appeal processing failed' }, { status: 500 });
+    return error('Appeal processing failed', 500, { cause: err });
   }
 }
 

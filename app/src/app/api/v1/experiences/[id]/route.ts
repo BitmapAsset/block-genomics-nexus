@@ -99,7 +99,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       path: `/api/v1/experiences/${id}`,
       manifestHash,
     });
-    if (!gate.ok) return error(gate.error, gate.status);
+    // A 5xx here is the ownership gate's literal 503 "retry shortly" text.
+    if (!gate.ok) return error(gate.error, gate.status, { expose: true });
 
     // Re-judge only when the human-readable text changes (name/description/entryUrl).
     if (patch.name !== undefined || patch.description !== undefined || patch.entryUrl !== undefined) {
@@ -203,7 +204,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       path: `/api/v1/experiences/${id}`,
       manifestHash: currentHash,
     });
-    if (!gate.ok) return error(gate.error, gate.status);
+    if (!gate.ok) return error(gate.error, gate.status, { expose: true });
 
     await prisma.experience.delete({ where: { id } });
     await emitExperience('experience.removed', exp, gate.signed ? walletProofOf(walletAddress, message, signature) : null);

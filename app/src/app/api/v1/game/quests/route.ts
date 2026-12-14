@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import prisma from '@/lib/prisma';
 import { verifySignedAction } from '@/lib/signed-action';
 import { requireLiveBlockOwner, gateDenialResponse } from '@/lib/ownership-gate';
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ quests });
   } catch (err) {
     console.error('[Quests GET]', err);
-    return NextResponse.json({ error: 'Failed to fetch quests' }, { status: 500 });
+    return error('Failed to fetch quests', 500, { cause: err });
   }
 }
 
@@ -64,6 +65,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ quest }, { status: 201 });
   } catch (err) {
     console.error('[Quests POST]', err);
-    return NextResponse.json({ error: 'Failed to create quest' }, { status: 500 });
+    return error('Failed to create quest', 500, { cause: err });
   }
 }

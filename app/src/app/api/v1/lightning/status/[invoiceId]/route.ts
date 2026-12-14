@@ -4,6 +4,7 @@
  * Returns: { paid: boolean, state: string }
  */
 import { NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import { checkInvoiceStatus } from '@/lib/lightning';
 import { enforceRateLimit } from '@/lib/api-rate-limit';
 
@@ -23,10 +24,6 @@ export async function GET(
     const result = await checkInvoiceStatus(invoiceId);
     return NextResponse.json(result);
   } catch (e: unknown) {
-    console.error('[Lightning status error]', e instanceof Error ? e.message : e);
-    return NextResponse.json(
-      { error: 'Failed to check payment status' },
-      { status: 500 }
-    );
+    return error('Failed to check payment status', 500, { cause: e });
   }
 }

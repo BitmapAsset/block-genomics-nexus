@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { error } from "@/lib/api-helpers";
 import { crownShieldSVGString } from "@/lib/crown-shield-svg";
 import prisma from "@/lib/prisma";
 import { enforceRateLimit } from '@/lib/api-rate-limit';
@@ -94,7 +95,7 @@ export async function GET(
     svg = crownShieldSVGString(tier, verified, 200);
   } catch (err) {
     console.error("[badge] SVG render failed:", err);
-    return NextResponse.json({ error: "Failed to render badge" }, { status: 500 });
+    return error("Failed to render badge", 500, { cause: err });
   }
 
   // Unverified fallbacks get a much shorter cache so tier resolution

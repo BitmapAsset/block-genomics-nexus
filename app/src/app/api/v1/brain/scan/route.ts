@@ -17,6 +17,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import prisma from '@/lib/prisma';
 import { NEXUS_BRAIN_WALLET, FLAG_THRESHOLD_SOFT, FLAG_THRESHOLD_HARD } from '@/lib/protocol';
 import { runOneShotScan, processExpiredAppeals, getBrainStatus } from '@/lib/brain';
@@ -306,7 +307,7 @@ export async function POST(req: Request) {
     });
   } catch (err) {
     console.error('[NexusBrain] Scan error:', err);
-    return NextResponse.json({ error: 'Brain scan failed' }, { status: 500 });
+    return error('Brain scan failed', 500, { cause: err });
   }
 }
 

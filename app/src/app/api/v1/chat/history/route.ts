@@ -69,7 +69,7 @@ export async function GET(req: NextRequest) {
       // query string alone identifies nobody.
       const auth = await authenticateSession(sessionTokenFromHeaders(req.headers));
       if (!auth.ok || !auth.session) {
-        return error(auth.reason ?? 'A verified session is required to read direct messages', auth.status);
+        return error(auth.reason ?? 'A verified session is required to read direct messages', auth.status, { expose: true });
       }
       const me = auth.session.walletAddress;
       if (me !== wallet && me !== dmWith) {

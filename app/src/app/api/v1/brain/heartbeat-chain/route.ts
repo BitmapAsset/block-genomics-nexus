@@ -6,6 +6,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import { getChainForExport, verifyChain, getChainTip } from '@/lib/brain/heartbeat-chain';
 import prisma from '@/lib/prisma';
 import { enforceRateLimit } from '@/lib/api-rate-limit';
@@ -43,6 +44,6 @@ export async function GET(req: Request) {
     });
   } catch (err) {
     console.error('[HeartbeatChain API]', err);
-    return NextResponse.json({ error: 'Failed to fetch heartbeat chain' }, { status: 500 });
+    return error('Failed to fetch heartbeat chain', 500, { cause: err });
   }
 }

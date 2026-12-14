@@ -8,6 +8,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import prisma from '@/lib/prisma';
 import {
   MORAL_CODE,
@@ -127,6 +128,6 @@ export async function GET(req: Request) {
     });
   } catch (err) {
     console.error('[Brain Status]', err);
-    return NextResponse.json({ error: 'Failed to fetch brain status' }, { status: 500 });
+    return error('Failed to fetch brain status', 500, { cause: err });
   }
 }
