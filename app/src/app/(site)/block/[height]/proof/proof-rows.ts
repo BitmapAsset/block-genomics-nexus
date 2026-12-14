@@ -17,6 +17,11 @@ import { formatChainTime, type DeedStatus } from '../deed-status';
  * so this page is never greener than the block page. On `registry-behind` the
  * two sources agree (label "Two sources agree") but the row stays neutral and
  * says the site's record still names another address.
+ *
+ * Every value pasted into a copyable command is checked against a strict
+ * pattern first (`isInscriptionId`, `isBlockHash`, `isBitcoinAddress`,
+ * `isHeight`); a value that does not match is still shown as text, but no
+ * command or link is built from it.
  */
 
 export type ProofLabel = 'on-bitcoin' | 'computed' | 'two-sources' | 'site-record';
@@ -59,6 +64,14 @@ export interface ProofRow {
 
 const HOSTS = ['https://mempool.space/api', 'https://blockstream.info/api'] as const;
 
+export const isInscriptionId = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}i\d+$/.test(v);
+export const isBlockHash = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+export const isHeight = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+/** bech32 / bech32m (lowercase) or base58 mainnet. */
+export const isBitcoinAddress = (v: unknown): v is string =>
+  typeof v === 'string' && (/^bc1[ac-hj-np-z02-9]{11,87}$/.test(v) || /^[13][1-9A-HJ-NP-Za-km-z]{25,34}$/.test(v));
+const SATPOINT = /^([0-9a-f]{64}):(\d+):\d+$/;
+
 /** `esplora:mempool.space` → `mempool.space`. */
 export function hostName(source: string): string {
   return source.replace(/^[a-z]+:/i, '');
@@ -69,30 +82,37 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-/** The text the genome command hashes: `block-genomics:<block hash>` (lib/genome-utils.ts `generateGenome`). */
-export function genomeInput(blockHash: string): string {
-  return `block-genomics:${blockHash}`;
-}
+const ordinalsLink = (id: string): ProofCheck[] =>
+  isInscriptionId(id) ? [{ kind: 'link', href: `https://ordinals.com/inscription/${id}`, text: 'The inscription on ordinals.com' }] : [];
 
-export function genomeCommand(height: number, blockHash: string | null): string {
-  return blockHash
-    ? `printf 'block-genomics:%s' ${blockHash} | shasum -a 256`
-    : `printf 'block-genomics:%s' "$(curl -s ${HOSTS[0]}/block-height/${height})" | shasum -a 256`;
+const verifyLink = (height: number): ProofCheck[] =>
+  isHeight(height)
+    ? [{ kind: 'link', href: `/api/v1/ownership/verify?blockHeight=${height}`, text: "This site's own answer (its record, not proof)" }]
+    : [];
+
+/** The genome commands: the block hash pasted in, or (no hash) fetched from each explorer. */
+export function genomeChecks(height: number, blockHash: string | null, genome: string | null): ProofCheck[] {
+  if (isBlockHash(blockHash)) {
+    return [{ kind: 'command', command: `printf 'block-genomics:%s' ${blockHash} | shasum -a 256`, expect: genome ? `${genome}  -` : 'the genome' }];
+  }
+  if (!isHeight(height)) return [];
+  return HOSTS.map((h) => ({
+    kind: 'command' as const,
+    command: `printf 'block-genomics:%s' "$(curl -fsS ${h}/block-height/${height})" | shasum -a 256`,
+    expect: 'the genome',
+  }));
 }
 
 function blockRow(data: BlockPageData): ProofRow {
   const c = data.chain;
-  const checks: ProofCheck[] = HOSTS.map((h) => ({
-    kind: 'command' as const,
-    command: `curl -s ${h}/block-height/${data.height}`,
-    expect: c ? c.hash : 'the block hash',
-  }));
-  if (c) {
-    checks.push({
-      kind: 'command',
-      command: `curl -s ${HOSTS[0]}/block/${c.hash} | grep -o '"timestamp":[0-9]*'`,
-      expect: `"timestamp":${c.timestamp}`,
-    });
+  const hash = c && isBlockHash(c.hash) ? c.hash : null;
+  const checks: ProofCheck[] = isHeight(data.height)
+    ? HOSTS.map((h) => ({ kind: 'command' as const, command: `curl -s ${h}/block-height/${data.height}`, expect: hash ?? 'the block hash' }))
+    : [];
+  if (c && hash) {
+    for (const h of HOSTS) {
+      checks.push({ kind: 'command', command: `curl -s ${h}/block/${hash} | grep -o '"timestamp":[0-9]*'`, expect: `"timestamp":${c.timestamp}` });
+    }
   }
   return {
     id: 'block',
@@ -102,8 +122,7 @@ function blockRow(data: BlockPageData): ProofRow {
     detail: c
       ? `Block hash (the block's fingerprint on Bitcoin), mined ${formatChainTime(new Date(c.timestamp * 1000).toISOString())} (Unix time ${c.timestamp}).`
       : 'Bitcoin explorers could not be reached for this block just now, so no hash is shown. The commands still work.',
-    note: 'These commands ask two public explorers, so they trust those explorers. Your own Bitcoin node is the stronger check: bitcoin-cli getblockhash ' +
-      `${data.height}.`,
+    note: `These commands ask two public explorers, so they trust those explorers. Your own Bitcoin node is the stronger check: bitcoin-cli getblockhash ${data.height}.`,
     checks,
     tone: 'neutral',
   };
@@ -112,11 +131,6 @@ function blockRow(data: BlockPageData): ProofRow {
 function deedRows(data: BlockPageData): ProofRow[] {
   const { ownership, height } = data;
   const id = ownership.deed?.verdict === 'canonical' ? ownership.deed.canonicalId : null;
-  const verifyLink: ProofCheck = {
-    kind: 'link',
-    href: `/api/v1/ownership/verify?blockHeight=${height}`,
-    text: "This site's own answer (its record, not proof)",
-  };
   if (!id) {
     const verdict = ownership.deed?.verdict;
     const detail = !data.claimed
@@ -133,11 +147,12 @@ function deedRows(data: BlockPageData): ProofRow[] {
         label: 'site-record',
         value: null,
         detail,
-        checks: data.claimed ? [verifyLink] : [],
+        checks: data.claimed ? verifyLink(height) : [],
         tone: verdict === 'disputed' ? 'outage' : 'neutral',
       },
     ];
   }
+  const valid = isInscriptionId(id) && isHeight(height);
   const txid = id.replace(/i\d+$/, '');
   const text = `${height}.bitmap`;
   return [
@@ -147,18 +162,24 @@ function deedRows(data: BlockPageData): ProofRow[] {
       label: 'on-bitcoin',
       value: id,
       detail: `An inscription is data written into a Bitcoin transaction. This one carries the text ${text}, and the transaction is confirmed in a Bitcoin block.`,
-      checks: [
-        ...HOSTS.map((h) => ({
-          kind: 'command' as const,
-          command: `curl -s ${h}/tx/${txid}/hex | xxd -r -p | grep -a -o '${height}\\.bitmap'`,
-          expect: text,
-        })),
-        ...HOSTS.map((h) => ({
-          kind: 'command' as const,
-          command: `curl -s ${h}/tx/${txid}/status`,
-          expect: '"confirmed":true',
-        })),
-      ],
+      note: valid
+        ? `The first commands show the text ${text} is inside the transaction. Picking out the exact inscription (which one, at which index, and that its content is exactly that text) is what an ordinals explorer does.`
+        : undefined,
+      checks: valid
+        ? [
+            ...HOSTS.map((h) => ({
+              kind: 'command' as const,
+              command: `curl -s ${h}/tx/${txid}/hex | xxd -r -p | grep -a -o '${height}\\.bitmap'`,
+              expect: text,
+            })),
+            ...HOSTS.map((h) => ({
+              kind: 'command' as const,
+              command: `curl -s ${h}/tx/${txid}/status | grep -o '"confirmed":true'`,
+              expect: '"confirmed":true',
+            })),
+            ...ordinalsLink(id),
+          ]
+        : [],
       tone: 'neutral',
     },
     {
@@ -168,10 +189,7 @@ function deedRows(data: BlockPageData): ProofRow[] {
       value: null,
       detail: `Many inscriptions can carry the text ${text}. The deed is the first valid one revealed from block ${height} on: its content is exactly "${text}", nothing more. Later copies own nothing. Our servers applied that rule; the commands above cannot show that no earlier valid copy exists.`,
       note: 'You can list every inscription with this text on an ordinals explorer and compare the order yourself.',
-      checks: [
-        { kind: 'link', href: `https://ordinals.com/inscription/${id}`, text: 'The inscription on ordinals.com' },
-        verifyLink,
-      ],
+      checks: [...ordinalsLink(id), ...verifyLink(height)],
       tone: 'neutral',
     },
   ];
@@ -183,18 +201,13 @@ function holderRow(data: BlockPageData, status: DeedStatus | null): ProofRow | n
   if (!id) return null;
   const key = status?.key ?? null;
   const live = (key === 'verified' || key === 'registry-behind') && ownership.onChainOwner !== null;
-  const verifyLink: ProofCheck = {
-    kind: 'link',
-    href: `/api/v1/ownership/verify?blockHeight=${height}`,
-    text: "This site's own answer (its record, not proof)",
-  };
 
   if (live) {
     const address = ownership.onChainOwner as string;
     const names = (ownership.availability?.sources ?? []).map(hostName);
     const at = ownership.deed?.checkedAt;
     const checks: ProofCheck[] = [];
-    const sp = ownership.holderSatpoint ? /^([0-9a-f]{64}):(\d+):\d+$/.exec(ownership.holderSatpoint) : null;
+    const sp = isBitcoinAddress(address) && ownership.holderSatpoint ? SATPOINT.exec(ownership.holderSatpoint) : null;
     if (sp) {
       const [, txid, vout] = sp;
       for (const h of HOSTS) {
@@ -208,7 +221,7 @@ function holderRow(data: BlockPageData, status: DeedStatus | null): ProofRow | n
         checks.push({ kind: 'command', command: `curl -s ${h}/tx/${txid}/outspend/${vout}`, expect: '{"spent":false}' });
       }
     }
-    checks.push({ kind: 'link', href: `https://ordinals.com/inscription/${id}`, text: 'The inscription on ordinals.com' });
+    checks.push(...ordinalsLink(id));
     return {
       id: 'holder',
       title: 'Who holds the deed now',
@@ -218,12 +231,10 @@ function holderRow(data: BlockPageData, status: DeedStatus | null): ProofRow | n
         (names.length >= 2 ? `${joinNames(names)} agreed` : 'Two sources agreed') +
         (at ? ` at ${formatChainTime(at)}` : '') +
         '. If two sources ever disagree, or only one answers, this site names no holder.' +
-        (key === 'registry-behind'
-          ? " This site's record still names another address (record catching up)."
-          : ''),
+        (key === 'registry-behind' ? " This site's record still names another address (record catching up)." : ''),
       note: sp
-        ? `This checks where the deed sits now: output ${sp[1]}:${sp[2]} pays this address and is unspent. The path from the first inscription to this output was traced by our servers; you can follow it hop by hop with any ordinals explorer. If a command shows "spent":true, the deed has moved since this check: reload the page.`
-        : 'The exact output was not kept with this check, so only the explorer link is offered. Reload the page later for the commands.',
+        ? `Output ${sp[1]}:${sp[2]} belongs to this address and is unspent; that the deed sits in it is what our servers traced. You can follow the path from the first inscription hop by hop with any ordinals explorer. If a command shows "spent":true, the deed has moved since this check: reload the page.`
+        : 'No command is offered for this check, only the explorer link. Reload the page later for the commands.',
       checks,
       tone: key === 'verified' ? 'verified' : 'neutral',
     };
@@ -254,14 +265,12 @@ function holderRow(data: BlockPageData, status: DeedStatus | null): ProofRow | n
     label: 'site-record',
     value: last,
     detail: `${reason} No holder is confirmed right now.${lastLine}`,
-    checks: [{ kind: 'link', href: `https://ordinals.com/inscription/${id}`, text: 'The inscription on ordinals.com' }, verifyLink],
+    checks: [...ordinalsLink(id), ...verifyLink(height)],
     tone: key === 'checking' || key === 'stale' ? 'neutral' : 'outage',
   };
 }
 
 function genomeRow(data: BlockPageData): ProofRow {
-  const hash = data.chain?.hash ?? null;
-  const command = genomeCommand(data.height, hash);
   return {
     id: 'genome',
     title: 'The block genome',
@@ -269,7 +278,7 @@ function genomeRow(data: BlockPageData): ProofRow {
     value: data.chain?.genome ?? null,
     detail:
       'A fingerprint this site works out from the block hash: SHA-256 (a standard one-way hash) of the text "block-genomics:" followed by the block hash. Bitcoin does not store it.',
-    checks: [{ kind: 'command', command, expect: data.chain ? `${data.chain.genome}  -` : 'the genome' }],
+    checks: genomeChecks(data.height, data.chain?.hash ?? null, data.chain?.genome ?? null),
     tone: 'neutral',
   };
 }
@@ -289,7 +298,7 @@ function recordRow(data: BlockPageData, status: DeedStatus | null): ProofRow | n
     label: 'site-record',
     value: ownership.registeredOwner,
     detail,
-    checks: [{ kind: 'link', href: `/api/v1/blocks/${height}`, text: "This site's own record (not proof)" }],
+    checks: isHeight(height) ? [{ kind: 'link', href: `/api/v1/blocks/${height}`, text: "This site's own record (not proof)" }] : [],
     tone: 'neutral',
   };
 }
@@ -312,6 +321,8 @@ function guardianRow(view: BlockGuardianView): ProofRow {
 }
 
 export function proofRows(data: BlockPageData, guardian: BlockGuardianView, status: DeedStatus | null): ProofRow[] {
+  // Database down: nothing the site records can be read, so only the Bitcoin lines.
+  if (data.degraded) return [blockRow(data), genomeRow(data)];
   const rows: ProofRow[] = [blockRow(data), ...deedRows(data)];
   const holder = holderRow(data, status);
   if (holder) rows.push(holder);

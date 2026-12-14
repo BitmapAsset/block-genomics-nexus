@@ -31,7 +31,7 @@ import { act, fireEvent, render } from '@testing-library/react';
 import ProofPage, { generateMetadata } from '@/app/(site)/block/[height]/proof/page';
 import ProofView from '@/app/(site)/block/[height]/proof/proof-view';
 import CheckIt from '@/app/(site)/block/[height]/proof/check-it';
-import { proofRows, type ProofRow } from '@/app/(site)/block/[height]/proof/proof-rows';
+import { proofRows, isBitcoinAddress, type ProofRow } from '@/app/(site)/block/[height]/proof/proof-rows';
 import { showProofLink } from '@/app/(site)/block/[height]/proof/proof-flag';
 import DeedCard from '@/app/(site)/block/[height]/deed-card';
 import { deedStatus } from '@/app/(site)/block/[height]/deed-status';
@@ -45,8 +45,9 @@ const NOW = Date.UTC(2026, 11, 14, 12, 0, 0);
 const HEIGHT = 720143;
 const DEED = '314c9f1602a18b54feecc0eca8e5724eea938b57f53df1921743dfb5b5152de5i0';
 const BLOCK_HASH = '00000000000000000009c7198c5f2f2f798a15212a6166efc35403bbf6859edf';
-const HOLDER = 'bc1pold0wner000000000000000000000000000000000000000000000000001';
-const BUYER = 'bc1pnewbuyer00000000000000000000000000000000000000000000000000002';
+// Made-up strings already used in __tests__ that pass the strict bech32 pattern (no b, i, o, 1 after bc1).
+const HOLDER = 'bc1pseller0000000000000000000000000000000000';
+const BUYER = 'bc1pstranger000000000000000000000000000000000';
 const OUT_TX = 'ab'.repeat(32);
 const SOURCES = ['esplora:mempool.space', 'esplora:blockstream.info'];
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -201,7 +202,7 @@ describe('proof page rows and labels', () => {
       `curl -s https://blockstream.info/api/tx/${OUT_TX}/outspend/1`,
     ]);
     expect(commands[2].expect).toBe('{"spent":false}');
-    expect(holder.note).toContain('This checks where the deed sits now');
+    expect(holder.note).toContain('belongs to this address and is unspent; that the deed sits in it is what our servers traced');
     expect(holder.note).toContain('"spent":true');
   });
 
@@ -277,13 +278,73 @@ describe('proof page rows and labels', () => {
     expect(row(rows, 'block').value).toBeNull();
     const genome = row(rows, 'genome');
     expect(genome.value).toBeNull();
-    expect(genome.checks).toEqual([
-      {
+    expect(genome.checks).toEqual(
+      ['https://mempool.space/api', 'https://blockstream.info/api'].map((h) => ({
         kind: 'command',
-        command: `printf 'block-genomics:%s' "$(curl -s https://mempool.space/api/block-height/${HEIGHT})" | shasum -a 256`,
+        command: `printf 'block-genomics:%s' "$(curl -fsS ${h}/block-height/${HEIGHT})" | shasum -a 256`,
         expect: 'the genome',
-      },
-    ]);
+      })),
+    );
+  });
+
+  it('database down: only the block and genome rows, the banner, and the limits', () => {
+    const { rows, html } = view(pageData(resolveOwnership(null, null), { claimed: false, degraded: true }));
+    expect(rows.map((r) => r.id)).toEqual(['block', 'genome']);
+    expect(html).toContain('only the Bitcoin lines are shown');
+    expect(html).not.toContain('Nobody has registered');
+    expect(html).not.toContain('proof-row-guardian');
+    expect(html).toContain('What this page cannot prove');
+    expectNoGreen(html);
+  });
+
+  it('block time and deed checks: both hosts, exact output, and what the text command does not prove', () => {
+    const rows = view(pageData(owned())).rows;
+    const block = row(rows, 'block').checks.flatMap((c) => (c.kind === 'command' ? [c.command] : []));
+    expect(block.filter((c) => c.includes('"timestamp"'))).toHaveLength(2);
+    expect(block.some((c) => c.startsWith('curl -s https://blockstream.info/api/block/'))).toBe(true);
+    const deed = row(rows, 'deed-text');
+    const status = deed.checks.flatMap((c) => (c.kind === 'command' && c.command.includes('/status') ? [c] : []));
+    expect(status).toHaveLength(2);
+    for (const s of status) {
+      expect(s.command.endsWith(`| grep -o '"confirmed":true'`)).toBe(true);
+      expect(s.expect).toBe('"confirmed":true');
+    }
+    expect(deed.note).toContain('is inside the transaction');
+    expect(deed.note).toContain('what an ordinals explorer does');
+    expect(deed.checks.some((c) => c.kind === 'link' && c.href.startsWith('https://ordinals.com/inscription/'))).toBe(true);
+  });
+
+  const HOSTILE = ['$(touch pwned)', '`id`', ';rm -rf ~', ' a b', "'q'", '"q"'];
+
+  it.each(HOSTILE)('a hostile inscription id (%s) never reaches a command or link', (bad) => {
+    const id = `${'ab'.repeat(32)}i0${bad}`;
+    const data = pageData(
+      resolveDeedOwnership(
+        { ownerAddress: HOLDER, inscriptionId: id },
+        { ...canonical, inscriptionId: id },
+        () => ({ address: HOLDER, pending: false, checkedAt: iso(NOW - 60_000), satpoint: `${OUT_TX}:1:0` }),
+        () => ({ chain: 'ok', checkedAt: iso(NOW - 60_000), lastVerifiedAt: iso(NOW - 60_000), unavailableSince: null, quorumReason: 'agreed', lastVerifiedOwner: HOLDER, sources: SOURCES }),
+      ),
+    );
+    const rows = view(data).rows;
+    expect(row(rows, 'deed-text').value).toBe(id);
+    for (const r of rows) for (const c of r.checks) expect(c.kind === 'command' ? c.command : c.href).not.toContain(bad);
+  });
+
+  it.each(HOSTILE)('a hostile holder address (%s) never reaches a command', (bad) => {
+    const address = `bc1pseller${bad}`;
+    expect(isBitcoinAddress(address)).toBe(false);
+    const rows = view(pageData(owned({ record: address, holder: address, lastVerifiedOwner: address }))).rows;
+    const holder = row(rows, 'holder');
+    expect(holder.value).toBe(address);
+    expect(holder.checks.every((c) => c.kind === 'link')).toBe(true);
+    for (const r of rows) for (const c of r.checks) expect(c.kind === 'command' ? c.command : c.href).not.toContain(bad);
+  });
+
+  it('a hostile block hash never reaches a command', () => {
+    const bad = `${'0'.repeat(60)}$(id)`;
+    const rows = view(pageData(owned(), { chain: { ...chain, hash: bad } })).rows;
+    for (const r of rows) for (const c of r.checks) if (c.kind === 'command') expect(c.command).not.toContain('$(id)');
   });
 
   it.each(STATES)('%s: every Bitcoin and two-source row has something to check, one [data-primary]', (_n, make) => {
@@ -351,6 +412,7 @@ describe('link from the block page', () => {
   });
 
   it('the proof page is noindex unless the build flag is on, and keeps its canonical', async () => {
+    mockAboveTip.mockResolvedValue(false);
     delete process.env.NEXT_PUBLIC_PROOF_PAGE;
     const off = await generateMetadata({ params: Promise.resolve({ height: String(HEIGHT) }) });
     expect(off.robots).toEqual({ index: false, follow: false });
@@ -374,5 +436,10 @@ describe('unmined height', () => {
   it('is a 404 like the block page', async () => {
     mockAboveTip.mockResolvedValue(true);
     await expect(ProofPage({ params: Promise.resolve({ height: '999999999' }) })).rejects.toBeInstanceOf(NotFound);
+  });
+
+  it('metadata is a 404 too (same tip check as the block page)', async () => {
+    mockAboveTip.mockResolvedValue(true);
+    await expect(generateMetadata({ params: Promise.resolve({ height: '900000' }) })).rejects.toBeInstanceOf(NotFound);
   });
 });

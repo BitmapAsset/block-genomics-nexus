@@ -27,6 +27,8 @@ export async function generateMetadata({ params }: { params: Promise<{ height: s
   const { height: raw } = await params;
   const height = parseBlockParam(raw);
   if (height === undefined) notFound();
+  // Same rule as the block page: metadata resolves before the shell, so a real 404 status is still possible here.
+  if (await isAboveTip(height)) notFound();
   return {
     title: `Check block ${height} yourself | Block Genomics`,
     description: `What Block Genomics says about Bitcoin block ${height}, where each claim comes from, and the commands to check it.`,
