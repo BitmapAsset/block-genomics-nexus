@@ -24,6 +24,7 @@ export default function WalletConnect() {
   const {
     isConnected, isConnecting, walletAddress, walletType, profile,
     connect, disconnect, availableWallets, error: walletError, clearError,
+    refreshWallets,
   } = useGlobalWallet();
   const [open, setOpen] = useState(false);
   // User.handle first, else a handle claimed on one of the wallet's blocks.
@@ -70,10 +71,18 @@ export default function WalletConnect() {
     return () => { document.body.style.overflow = ''; };
   }, [open, isConnected]);
 
+  // Re-check injected wallet extensions whenever the modal opens
+  useEffect(() => {
+    if (open) {
+      refreshWallets();
+    }
+  }, [open, refreshWallets]);
+
   const [connectError, setConnectError] = useState<string | null>(null);
   const [lastAttemptedWallet, setLastAttemptedWallet] = useState<WalletType | null>(null);
 
   const handleConnect = async (type: WalletType) => {
+    if (isConnecting) return;
     setConnectError(null);
     setLastAttemptedWallet(type);
     try {
@@ -90,8 +99,14 @@ export default function WalletConnect() {
   };
 
   // Clear connect error (and any pending redirect) when the modal closes
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (!open) { setConnectError(null); clearError(); setNextPath(null); }
+    if (wasOpenRef.current && !open) {
+      setConnectError(null);
+      clearError();
+      setNextPath(null);
+    }
+    wasOpenRef.current = open;
   }, [open, clearError]);
 
   const isAvailable = (type: WalletType) => availableWallets.includes(type);
@@ -186,6 +201,9 @@ export default function WalletConnect() {
       {open && !isConnected && createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.75)' }} onClick={() => setOpen(false)}>
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Connect Wallet"
             onClick={e => e.stopPropagation()}
             className="w-full sm:w-[420px] rounded-2xl overflow-y-auto my-auto"
             style={{
@@ -208,11 +226,13 @@ export default function WalletConnect() {
             <div className="px-5 pb-3 space-y-2.5">
               {WALLETS.map(w => {
                 const available = isAvailable(w.type);
+                const connectingThis = isConnecting && lastAttemptedWallet === w.type;
                 return (
                   <button
                     key={w.type}
                     onClick={() => available ? handleConnect(w.type) : window.open(w.url, '_blank')}
-                    className="w-full flex items-center gap-4 p-4 rounded-xl transition-all group"
+                    disabled={isConnecting}
+                    className="w-full flex items-center gap-4 p-4 rounded-xl transition-all group disabled:opacity-60 disabled:cursor-wait"
                     style={{
                       background: 'rgba(255,255,255,0.02)',
                       border: `1px solid ${available ? w.color + '30' : 'rgba(255,255,255,0.06)'}`,
@@ -234,7 +254,9 @@ export default function WalletConnect() {
                     <div className="flex-1 text-left">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-semibold" style={{ color: '#e2e8f0' }}>{w.name}</span>
-                        {available ? (
+                        {connectingThis ? (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded-full font-medium" style={{ background: 'rgba(0,255,204,0.1)', color: '#00ffcc', border: '1px solid rgba(0,255,204,0.2)' }}>Connecting…</span>
+                        ) : available ? (
                           <span className="text-[9px] px-1.5 py-0.5 rounded-full font-medium" style={{ background: 'rgba(34,197,94,0.1)', color: '#4ade80', border: '1px solid rgba(34,197,94,0.2)' }}>Detected</span>
                         ) : (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium" style={{ background: 'rgba(255,255,255,0.04)', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.08)' }}>Install ↗</span>

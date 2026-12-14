@@ -1,10 +1,18 @@
 'use client';
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useStats, type StatsData } from "@/hooks/useStats";
 
+const FALLBACK_COPYRIGHT_YEAR = 2026;
+
 export default function LandingFooter({ className, initialStats = null }: { className?: string; initialStats?: StatsData | null }) {
   const stats = useStats(undefined, initialStats);
+  const [year, setYear] = useState<number>(FALLBACK_COPYRIGHT_YEAR);
+
+  useEffect(() => {
+    setYear(new Date().getFullYear());
+  }, []);
 
   return (
     <footer className={`relative border-t border-border ${className || ''}`} style={{ background: '#0a0a12', zIndex: 30 }}>
@@ -124,19 +132,12 @@ export default function LandingFooter({ className, initialStats = null }: { clas
             </h3>
             <div className="rounded-lg p-3 space-y-2" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
               <div className="flex items-center justify-between">
-                <span className="text-xs" style={{ color: '#c8d0da' }}>Status</span>
-                <span className="flex items-center gap-1.5 text-xs" style={{ color: '#4ade80' }}>
-                  <span className="h-1.5 w-1.5 rounded-full animate-pulse" style={{ background: '#4ade80' }} />
-                  Online
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
                 <span className="text-xs" style={{ color: '#c8d0da' }}>Agents</span>
-                <span className="text-xs" style={{ color: '#e2e8f0' }}>{stats ? stats.verifiedAgents.toLocaleString() : '—'}</span>
+                <span className="text-xs" style={{ color: '#e2e8f0' }}>{stats ? stats.verifiedAgents.toLocaleString('en-US') : '—'}</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-xs" style={{ color: '#c8d0da' }}>Blocks Verified</span>
-                <span className="text-xs" style={{ color: '#e2e8f0' }}>{stats ? stats.blocksVerified.toLocaleString() : '—'}</span>
+                <span className="text-xs" style={{ color: '#e2e8f0' }}>{stats ? stats.blocksVerified.toLocaleString('en-US') : '—'}</span>
               </div>
             </div>
           </div>
@@ -144,7 +145,7 @@ export default function LandingFooter({ className, initialStats = null }: { clas
 
         <div className="mt-8 pt-6 flex flex-col sm:flex-row items-center justify-between gap-4" style={{ borderTop: '1px solid rgba(255,255,255,0.08)' }}>
           <p className="text-xs" style={{ color: '#c8d0da' }}>
-            © {new Date().getFullYear()} Block Genomics. Built on Bitcoin.
+            © {year} Block Genomics. Built on Bitcoin.
           </p>
           <p className="text-xs italic" style={{ color: '#c8d0da' }}>
             Every block tells a story. We gave it a voice.

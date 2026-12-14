@@ -239,8 +239,9 @@ export async function GET(
 
             {/* The deed. Ownership is the headline fact about a block, so it sits
                 with the title rather than down in the stat row. "HELD BY" only
-                when the canonical deed's cached holder equals our record (the
-                deed rule, as on the page); otherwise it is our record. */}
+                for the canonical deed's live on-chain holder; "LAST RECORDED"
+                only when the stored owner matches the last two-host answer;
+                never leak an unverified or stale DB owner. */}
             <div style={{ display: 'flex', alignItems: 'center', marginTop: 16 }}>
               {facts.owner ? (
                 <>
@@ -251,6 +252,10 @@ export async function GET(
                     {shortenAddress(facts.owner, 12, 8)}
                   </div>
                 </>
+              ) : facts.claimed ? (
+                <div style={{ display: 'flex', fontSize: 26, color: MUTED, letterSpacing: 1 }}>
+                  Holder unavailable · Bitcoin unreachable
+                </div>
               ) : (
                 <div style={{ display: 'flex', fontSize: 26, color: MUTED, letterSpacing: 1 }}>
                   Not yet on Block Genomics

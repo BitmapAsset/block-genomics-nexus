@@ -15,6 +15,7 @@ import { secondaryButton } from '@/components/ui/button';
 import { relativeTime } from './activity-feed';
 import type { DeedStateKey } from './deed-status';
 import { GuardianAction, GuardianHoldPrompt } from './guardian-action';
+import type { HolderOwner } from './holder-view';
 
 /**
  * The guardian card on the block page (Living Block bg95, visitor view bg98a).
@@ -70,6 +71,7 @@ export default function GuardianCard({
   now,
   deedKey = null,
   holder = false,
+  owner = null,
 }: {
   height: number;
   view: BlockGuardianView;
@@ -80,6 +82,8 @@ export default function GuardianCard({
   deedKey?: DeedStateKey | null;
   /** The connected holder's variant. */
   holder?: boolean;
+  /** The two ownership fields the holder rule reads, for the no-guardian prompt. */
+  owner?: HolderOwner | null;
 }) {
   const caption = holder ? 'Your guardian' : 'Guardian';
   if (view.degraded) {
@@ -137,7 +141,7 @@ export default function GuardianCard({
           {`A guardian is an AI agent that looks after a block: builds things on it and answers visitors' messages. Only the wallet that holds ${height}.bitmap can set one up.`}
         </p>
         <div className="mt-auto pt-4">
-          <GuardianHoldPrompt height={height} />
+          <GuardianHoldPrompt height={height} owner={owner} />
         </div>
       </Card>
     );

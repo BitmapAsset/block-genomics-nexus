@@ -15,17 +15,18 @@ import type { DeedStatus } from './deed-status';
 export type HolderOwner = Pick<BlockOwnership, 'onChainOwner' | 'registeredOwner'>;
 
 /**
- * A wallet holds the block when its address is the holder the Deed card names:
- * the live holder when Bitcoin answered, else the record (`displayOwner`).
- * That is bg95's OwnerBar rule. Exact string equality; an empty address is
- * never a holder.
+ * A wallet holds the block only when a live on-chain owner answered and equals
+ * the connected wallet address. Never falls back to `registeredOwner`: a stale
+ * database row must not unlock "Your deed" during an outage or after a sale.
+ * Exact string equality; an empty address is never a holder.
  */
 export function isHolderWallet(wallet: { isConnected: boolean; walletAddress: string | null }, owner: HolderOwner): boolean {
   return (
     wallet.isConnected &&
     typeof wallet.walletAddress === 'string' &&
     wallet.walletAddress !== '' &&
-    wallet.walletAddress === (owner.onChainOwner ?? owner.registeredOwner)
+    owner.onChainOwner !== null &&
+    wallet.walletAddress === owner.onChainOwner
   );
 }
 
@@ -51,12 +52,14 @@ const RECORD_LINE = 'On record for your wallet · not checked';
 export function holderDeedLine(ownership: BlockOwnership, status: DeedStatus, now: number): string | null {
   switch (status.key) {
     case 'verified': {
-      if (!(ownership.inSync && ownership.deed?.verdict === 'canonical')) return null;
+      if (!(ownership.inSync && ownership.deed?.verdict === 'canonical' && ownership.onChainOwner !== null)) return null;
       const at = ownership.deed?.checkedAt ?? null;
       return `You hold this deed${at ? ` · checked ${ageOf(at, now)}` : ''}`;
     }
+    case 'stale':
     case 'registry-behind':
     case 'disputed':
+    case 'holder-disputed':
     case 'no-deed-found':
       return null;
     case 'unreachable':

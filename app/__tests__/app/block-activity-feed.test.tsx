@@ -1,9 +1,9 @@
 /**
  * The block page's Activity section (Living Block L1, gap G5): real
- * `bg-event/1` events with time and proof links when the event store answers;
- * the dark build list under "Built here" otherwise (flag off, migration not
- * applied, no events yet, or a read error). Since bg95 the section sits under
- * the guardian card, above the tabs.
+ * `bg-event/1` signed events with time and proof links when the event store
+ * answers; the empty state otherwise (flag off, migration not applied, no
+ * events yet, or a read error — builds live in the World tab). Since bg95 the
+ * section sits under the guardian card, above the tabs.
  */
 
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -129,19 +129,22 @@ describe('the Activity section on /block/[height]', () => {
   it.each([
     ['flag off / table missing', { format: 'bg-event/1', enabled: false, events: [] }],
     ['no events yet', { format: 'bg-event/1', enabled: true, block: HEIGHT, events: [], lastSeq: 0, hasMore: false }],
-  ])('%s → the dark build list', async (_label, page) => {
+  ])('%s → empty state (Activity is for signed events only)', async (_label, page) => {
     mockListBlockEvents.mockResolvedValue(page);
     const html = await render();
+    const section = activityOf(html);
     expect(html).toContain('>Activity<');
-    expect(html).toContain('Built here · 1 object · last change Oct 1, 2026');
-    expect(html).toContain('Old Lantern');
-    expect(html).not.toContain('proof ↗');
+    expect(section).toContain('Nothing has happened here yet');
+    expect(section).not.toContain('Built here');
+    expect(section).not.toContain('Old Lantern');
+    expect(section).not.toContain('proof ↗');
   });
 
   it('a failing event read never takes the page down', async () => {
     mockListBlockEvents.mockRejectedValue(new Error('db down'));
     const html = await render();
     expect(html).toContain('Old Lantern');
+    expect(activityOf(html)).toContain('Nothing has happened here yet');
   });
 });
 
@@ -170,11 +173,12 @@ describe('the Activity header and states (bg98a)', () => {
     expect(html).toContain('Newest first · signed events carry a proof');
   });
 
-  it('flag off with builds: no proof line in the header', async () => {
+  it('flag off with builds: no proof line in the header and builds are not listed in Activity', async () => {
     mockListBlockEvents.mockResolvedValue(OFF);
     const html = activityOf(await render());
     expect(html).not.toContain('signed events carry a proof');
-    expect(html).toContain('Old Lantern');
+    expect(html).not.toContain('Old Lantern');
+    expect(html).toContain('Nothing has happened here yet');
   });
 
   it('nothing at all: the empty state, said once', async () => {

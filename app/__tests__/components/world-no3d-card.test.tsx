@@ -84,3 +84,64 @@ describe('the no-3D card', () => {
     expect(container.textContent ?? '').not.toMatch(/\p{Extended_Pictographic}/u);
   });
 });
+
+describe('when the 3D context is lost', () => {
+  it('shows the lost copy, makes Reload 3D the one primary button, and keeps flat map and block link secondary', () => {
+    const onRetry = jest.fn();
+    const onFlatMap = jest.fn();
+    const { container } = render(
+      <No3dCard blockHeight={720143} phone onFlatMap={onFlatMap} reason="lost" onRetry={onRetry} />,
+    );
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('The 3D view was reset by your device');
+    const reload = screen.getByRole('button', { name: 'Reload 3D' });
+    expect(reload.hasAttribute('data-primary')).toBe(true);
+    expect(document.activeElement).toBe(reload);
+    const text = document.getElementById(reload.getAttribute('aria-describedby') ?? '');
+    expect(text?.tagName).toBe('P');
+    expect(text?.textContent).toBe(
+      'Graphics memory ran out or the browser paused the 3D view. You can reload it, or use the flat map.',
+    );
+    fireEvent.click(reload);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    const flatMap = screen.getByRole('button', { name: 'Open the flat map' });
+    expect(flatMap.hasAttribute('data-primary')).toBe(false);
+    expect(flatMap.className.split(/\s+/)).not.toContain('bg-bitcoin');
+    fireEvent.click(flatMap);
+    expect(onFlatMap).toHaveBeenCalledTimes(1);
+
+    const back = screen.getByRole('link', { name: 'Back to the block page' });
+    expect(back.getAttribute('href')).toBe('/block/720143');
+    expect(back.hasAttribute('data-primary')).toBe(false);
+
+    expect(container.querySelectorAll('[data-primary]').length).toBe(1);
+    expect(Array.from(container.querySelectorAll('button, a')).map((el) => el.textContent?.trim())).toEqual([
+      'Reload 3D',
+      'Open the flat map',
+      'Back to the block page',
+    ]);
+    expect(container.textContent ?? '').not.toMatch(/\p{Extended_Pictographic}/u);
+  });
+
+  it('without onRetry omits Reload 3D and promotes Open the flat map to primary', () => {
+    const onFlatMap = jest.fn();
+    const { container } = render(
+      <No3dCard blockHeight={720143} phone onFlatMap={onFlatMap} reason="lost" />,
+    );
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('The 3D view was reset by your device');
+    expect(screen.queryByRole('button', { name: 'Reload 3D' })).toBeNull();
+    const flatMap = screen.getByRole('button', { name: 'Open the flat map' });
+    expect(flatMap.hasAttribute('data-primary')).toBe(true);
+    expect(document.activeElement).toBe(flatMap);
+    expect(container.querySelectorAll('[data-primary]').length).toBe(1);
+    fireEvent.click(flatMap);
+    expect(onFlatMap).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps unsupported copy and omits Reload 3D when reason is unsupported even if onRetry is given', () => {
+    render(<No3dCard {...base} phone reason="unsupported" onRetry={jest.fn()} />);
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe("This phone can't show the 3D block");
+    expect(screen.queryByRole('button', { name: 'Reload 3D' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open the flat map' }).hasAttribute('data-primary')).toBe(true);
+  });
+});

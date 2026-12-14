@@ -54,26 +54,35 @@ function fetchStats(): Promise<StatsData | null> {
   return cache.promise;
 }
 
+/** Test seam: clear the module-level cache between test cases. */
+export function __resetStatsCache(): void {
+  cache.data = null;
+  cache.ts = 0;
+  cache.promise = null;
+}
+
 /**
  * `initial` is the server-rendered value (root layout → footer), so the first
  * HTML carries real numbers and hydration matches it. The client still fetches
  * live numbers on mount, as before.
  */
 export function useStats(refreshInterval = STALE_MS, initial: StatsData | null = null): StatsData | null {
-  const [stats, setStats] = useState<StatsData | null>(initial ?? cache.data);
+  // Start with `initial` only (never module cache) so hydration always matches
+  // the server HTML even when another consumer already populated `cache.data`.
+  const [stats, setStats] = useState<StatsData | null>(initial);
 
   useEffect(() => {
     let cancelled = false;
 
     async function refresh() {
       const now = Date.now();
-      if (now - cache.ts > STALE_MS || cache.data === null) {
-        const data = await fetchStats();
-        // A failed refresh keeps what is on screen rather than blanking it.
-        if (!cancelled && data !== null) setStats(data);
-      } else if (cache.data !== null) {
+      if (cache.data !== null && now - cache.ts <= STALE_MS) {
         if (!cancelled) setStats(cache.data);
+        return;
       }
+      const data = await fetchStats();
+      // A failed refresh keeps what is on screen rather than blanking it.
+      if (!cancelled && data !== null) setStats(data);
     }
 
     refresh();

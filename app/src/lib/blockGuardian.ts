@@ -136,7 +136,7 @@ export async function fetchBlockGuardian(height: number): Promise<BlockGuardianV
 
 /** What the guardian card says about the guardian right now. */
 export type GuardianCardKey =
-  | 'answers-chat'
+  | 'takes-messages'
   | 'chat-not-set-up'
   | 'idle'
   | 'resting'
@@ -157,7 +157,11 @@ export interface GuardianCardState {
  * card and the feed's `guardian.status` rows never disagree. This only names
  * the state for a reader; it never runs a second rule:
  *
- *   idle, hosted       → "Answers chat" when an LLM is set up, else "Chat not set up"
+ *   idle, hosted       → "Takes messages" when an LLM key is stored (a stored
+ *                        key alone is not a health signal, and `lastChatAt`
+ *                        counts failed turns/forwards, so we never claim live
+ *                        chat health without a verified signal), else "Chat
+ *                        not set up"
  *   idle, self-hosted  → "Idle"
  *   resting            → "Resting"
  *   offline            → "Offline", or "No heartbeat yet" for a running
@@ -182,7 +186,7 @@ export function guardianCardState(
   }
   if (view.selfHosted) return { key: 'idle', label: 'Idle', live };
   return view.llmConfigured
-    ? { key: 'answers-chat', label: 'Answers chat', live }
+    ? { key: 'takes-messages', label: 'Takes messages', live }
     : { key: 'chat-not-set-up', label: 'Chat not set up', live };
 }
 
@@ -197,13 +201,13 @@ function ago(isoTime: string, now: number): string {
 }
 
 /**
- * Chip tones by card state (bg98a gate-2 rule): ok only for states that rest
- * on fresh data (a hosted guardian that answers chat, a self-hosted one whose
- * beat is inside its own rule); everything resting, offline or unset is neutral;
- * `not-checked` is amber.
+ * Chip tones by card state: ok only for states backed by fresh proof (a
+ * self-hosted guardian whose signed heartbeat is inside its window); hosted
+ * guardians without a key-health signal stay neutral ("Takes messages"), along
+ * with resting, offline or unset states; `not-checked` is amber.
  */
 const CARD_TONE: Record<GuardianCardKey, ChipTone> = {
-  'answers-chat': 'ok',
+  'takes-messages': 'neutral',
   idle: 'ok',
   'chat-not-set-up': 'neutral',
   resting: 'neutral',

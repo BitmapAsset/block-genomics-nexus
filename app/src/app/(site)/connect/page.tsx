@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import HandleChecker from "@/components/auth/HandleChecker";
 import { useAuth, type WalletType, type BitmapBlock } from "@/context/AuthContext";
+import { isMobileBrowser, xverseBrowserLink } from "@/lib/mobile-wallet-links";
 
 const steps = [
   { key: 1, label: "Connect" },
@@ -15,7 +16,19 @@ const steps = [
 ];
 
 function walletLabel(type: WalletType) {
-  return type === "unisat" ? "Unisat" : type === "xverse" ? "Xverse" : "Leather";
+  if (type === "unisat") return "Unisat";
+  if (type === "xverse") return "Xverse";
+  if (type === "leather") return "Leather";
+  if (type === "magiceden") return "Magic Eden";
+  return "OKX Wallet";
+}
+
+function walletIcon(type: WalletType) {
+  if (type === "unisat") return "🟧";
+  if (type === "xverse") return "🟣";
+  if (type === "leather") return "🟫";
+  if (type === "magiceden") return "🟥";
+  return "⬛";
 }
 
 export default function ConnectPage() {
@@ -32,11 +45,13 @@ export default function ConnectPage() {
     updateProfile,
     profile,
     generateGenomeHash,
+    refreshWallets,
     error,
     clearError,
   } = useAuth();
 
   const [step, setStep] = useState(1);
+  const [lastWallet, setLastWallet] = useState<WalletType | null>(null);
   const [bitmapBlocks, setBitmapBlocks] = useState<BitmapBlock[]>([]);
   const [loadingBlocks, setLoadingBlocks] = useState(false);
   const [selectedBlock, setSelectedBlock] = useState<number | null>(null);
@@ -46,6 +61,19 @@ export default function ConnectPage() {
   const [handleValid, setHandleValid] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mobileXverseHref, setMobileXverseHref] = useState<string | null>(null);
+
+  useEffect(() => {
+    refreshWallets();
+  }, [refreshWallets]);
+
+  useEffect(() => {
+    if (isMobileBrowser(navigator.userAgent)) {
+      setMobileXverseHref(xverseBrowserLink(window.location.href));
+    } else {
+      setMobileXverseHref(null);
+    }
+  }, []);
 
   useEffect(() => {
     if (profile && isConnected) {
@@ -56,6 +84,8 @@ export default function ConnectPage() {
   useEffect(() => {
     if (isConnected && step === 1) {
       setStep(2);
+    } else if (!isConnected && step > 1 && step < 6) {
+      setStep(1);
     }
   }, [isConnected, step]);
 
@@ -76,6 +106,8 @@ export default function ConnectPage() {
   }, [walletAddress, selectedBlock]);
 
   const handleWalletConnect = async (type: WalletType) => {
+    if (isConnecting) return;
+    setLastWallet(type);
     await connect(type);
   };
 
@@ -158,6 +190,16 @@ export default function ConnectPage() {
           <span className="text-red-400 text-lg shrink-0">⚠️</span>
           <div className="flex-1">
             <p className="text-sm text-red-300">{error}</p>
+            {lastWallet && !isConnected && (
+              <button
+                type="button"
+                onClick={() => handleWalletConnect(lastWallet)}
+                disabled={isConnecting}
+                className="mt-2 rounded-md border border-red-500/30 bg-red-500/15 px-3 py-1 text-xs font-medium text-red-300 hover:bg-red-500/25 transition-all disabled:opacity-50"
+              >
+                {isConnecting ? "Retrying…" : "Retry"}
+              </button>
+            )}
           </div>
           <button
             onClick={clearError}
@@ -184,45 +226,68 @@ export default function ConnectPage() {
                 className="flex items-center gap-3 rounded-xl border border-border bg-bg-secondary/50 px-5 py-4 text-left hover:border-border-hover hover:bg-bg-tertiary/30 transition-all disabled:opacity-50"
               >
                 <span className="text-2xl">
-                  {wallet === "unisat" ? "🟧" : wallet === "xverse" ? "🟣" : "🟫"}
+                  {walletIcon(wallet)}
                 </span>
                 <div>
                   <p className="font-medium text-text-primary">{walletLabel(wallet)}</p>
-                  <p className="text-xs text-text-secondary">Bitcoin wallet</p>
+                  <p className="text-xs text-text-secondary">
+                    {isConnecting && lastWallet === wallet ? "Connecting…" : "Bitcoin wallet"}
+                  </p>
                 </div>
               </button>
             ))}
           </div>
           {availableWallets.length === 0 && (
-            <div className="mt-6 text-sm text-text-secondary">
-              Install a wallet to continue: {" "}
-              <a
-                href="https://unisat.io"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-accent-cyan underline hover:decoration-2"
-              >
-                Unisat
-              </a>{" "}
-              ·{" "}
-              <a
-                href="https://www.xverse.app"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-accent-purple underline hover:decoration-2"
-              >
-                Xverse
-              </a>{" "}
-              ·{" "}
-              <a
-                href="https://leather.io"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-amber-300 underline hover:decoration-2"
-              >
-                Leather
-              </a>
-            </div>
+            <>
+              {mobileXverseHref && (
+                <div className="mt-6 rounded-xl border border-accent-cyan/30 bg-bg-secondary/60 p-5 text-center max-w-md mx-auto">
+                  <h3 className="text-base font-semibold text-text-primary">
+                    On a phone, open this page in your wallet app
+                  </h3>
+                  <p className="mt-1.5 text-sm text-text-secondary">
+                    Wallets on phones work inside the wallet&apos;s own browser.
+                  </p>
+                  <a
+                    href={mobileXverseHref}
+                    className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-lg bg-accent-cyan px-5 py-2.5 text-sm font-semibold text-bg-primary hover:bg-accent-cyan/90 transition-colors"
+                  >
+                    Open in Xverse
+                  </a>
+                  <p className="mt-3 text-xs text-text-secondary">
+                    Using UniSat or OKX? Open the wallet app, go to its browser tab and enter blockgenomics.io/connect.
+                  </p>
+                </div>
+              )}
+              <div className="mt-6 text-sm text-text-secondary">
+                Install a wallet to continue: {" "}
+                <a
+                  href="https://unisat.io"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[40px] items-center px-1 text-accent-cyan underline hover:decoration-2"
+                >
+                  Unisat
+                </a>{" "}
+                ·{" "}
+                <a
+                  href="https://www.xverse.app"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[40px] items-center px-1 text-accent-purple underline hover:decoration-2"
+                >
+                  Xverse
+                </a>{" "}
+                ·{" "}
+                <a
+                  href="https://leather.io"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[40px] items-center px-1 text-amber-300 underline hover:decoration-2"
+                >
+                  Leather
+                </a>
+              </div>
+            </>
           )}
         </div>
       )}

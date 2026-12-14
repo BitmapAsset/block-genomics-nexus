@@ -68,13 +68,13 @@ describe('guardianCardState', () => {
     }
   });
 
-  it('hosted with an LLM set up → Answers chat; without → Chat not set up', () => {
-    expect(card({ selfHosted: false, llmConfigured: true })).toMatchObject({ label: 'Answers chat', live: 'idle' });
-    expect(card({ selfHosted: false, llmConfigured: false })).toMatchObject({ label: 'Chat not set up', live: 'idle' });
+  it('hosted with an LLM key stored → Takes messages (neutral, no health signal); without → Chat not set up', () => {
+    expect(card({ selfHosted: false, llmConfigured: true })).toMatchObject({ key: 'takes-messages', label: 'Takes messages', live: 'idle' });
+    expect(card({ selfHosted: false, llmConfigured: false })).toMatchObject({ key: 'chat-not-set-up', label: 'Chat not set up', live: 'idle' });
     agrees({ selfHosted: false, llmConfigured: true });
   });
 
-  it('agrees with guardianLiveState on every input, and no input yields Working', () => {
+  it('agrees with guardianLiveState on every input, and no input yields Working or unverified Answers chat', () => {
     const labels = new Set<string>();
     for (const status of ['active', 'paused', 'stopped', 'error', '', 'Online']) {
       for (const selfHosted of [true, false]) {
@@ -89,8 +89,9 @@ describe('guardianCardState', () => {
       }
     }
     expect(labels.has('Working')).toBe(false);
+    expect(labels.has('Answers chat')).toBe(false);
     for (const l of labels) {
-      expect(['Answers chat', 'Chat not set up', 'Idle', 'Resting', 'Offline', 'No heartbeat yet']).toContain(l);
+      expect(['Takes messages', 'Chat not set up', 'Idle', 'Resting', 'Offline', 'No heartbeat yet']).toContain(l);
     }
   });
 });

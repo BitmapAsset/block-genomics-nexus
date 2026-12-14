@@ -16,8 +16,14 @@ import {
   setHandleRegistry,
   setProfileRegistry,
 } from "@/lib/auth-storage";
+import {
+  GlobalWalletProvider,
+  useGlobalWallet,
+  useOptionalGlobalWallet,
+  type WalletType,
+} from "@/context/GlobalWalletContext";
 
-export type WalletType = "unisat" | "xverse" | "leather";
+export type { WalletType };
 
 export interface AgentProfile {
   handle: string;
@@ -58,32 +64,15 @@ interface AuthContextValue extends AuthState {
   updateProfile: (updates: Partial<AgentProfile> & { handle?: string }) => AgentProfile | null;
   deleteProfile: () => void;
   refreshProfile: () => void;
+  refreshWallets: () => void;
   clearError: () => void;
   generateGenomeHash: (blockHeight: number, walletAddress: string) => Promise<string>;
 }
-
-const initialState: AuthState = {
-  walletAddress: null,
-  walletType: null,
-  isConnected: false,
-  isConnecting: false,
-  profile: null,
-  availableWallets: [],
-  error: null,
-};
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 function isUnisatAvailable(): boolean {
   return typeof window !== "undefined" && !!window.unisat;
-}
-
-function isXverseAvailable(): boolean {
-  return typeof window !== "undefined" && !!window.BitcoinProvider;
-}
-
-function isLeatherAvailable(): boolean {
-  return typeof window !== "undefined" && !!window.LeatherProvider;
 }
 
 function findProfileByAddress(address: string): AgentProfile | null {
@@ -103,103 +92,73 @@ function parseBitmapHeight(content: string | undefined): number | null {
   return match ? parseInt(match[1], 10) : null;
 }
 
-export function AuthProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<AuthState>(initialState);
+function AuthProviderInner({ children }: { children: ReactNode }) {
+  const {
+    walletAddress,
+    walletType,
+    isConnected,
+    isConnecting,
+    availableWallets,
+    error,
+    connect: globalConnect,
+    disconnect: globalDisconnect,
+    signMessage: globalSignMessage,
+    refreshWallets,
+    clearError,
+  } = useGlobalWallet();
+
+  const [profile, setProfile] = useState<AgentProfile | null>(null);
 
   useEffect(() => {
-    const available: WalletType[] = [];
-    if (isUnisatAvailable()) available.push("unisat");
-    if (isXverseAvailable()) available.push("xverse");
-    if (isLeatherAvailable()) available.push("leather");
-    setState((prev) => ({ ...prev, availableWallets: available }));
-  }, []);
+    if (!walletAddress) {
+      setProfile(null);
+      return;
+    }
+    setProfile(findProfileByAddress(walletAddress));
+  }, [walletAddress]);
 
   const generateGenomeHash = useCallback(
-    async (blockHeight: number, walletAddress: string) => {
-      return await sha256Hex(`${blockHeight}:${walletAddress.toLowerCase()}`);
+    async (blockHeight: number, address: string) => {
+      return await sha256Hex(`${blockHeight}:${address.toLowerCase()}`);
     },
     []
   );
 
   const refreshProfile = useCallback(() => {
-    if (!state.walletAddress) return;
-    const profile = findProfileByAddress(state.walletAddress);
-    setState((prev) => ({ ...prev, profile }));
-  }, [state.walletAddress]);
+    if (!walletAddress) return;
+    setProfile(findProfileByAddress(walletAddress));
+  }, [walletAddress]);
 
-  const connect = useCallback(async (type: WalletType) => {
-    setState((prev) => ({ ...prev, isConnecting: true, error: null }));
-    try {
-      let address = "";
-      if (type === "unisat") {
-        if (!isUnisatAvailable()) {
-          throw new Error("Unisat wallet not detected.");
-        }
-        const accounts = await window.unisat!.requestAccounts();
-        if (!accounts?.length) throw new Error("No accounts returned.");
-        address = accounts[0];
-      } else if (type === "xverse") {
-        if (!isXverseAvailable()) {
-          throw new Error("Xverse wallet not detected.");
-        }
-        // The same Xverse connect as the site header: getAddresses, and on a site the
-        // wallet has not approved yet, wallet_connect. A bare BitcoinProvider.connect()
-        // with no request opens a broken wallet window. connectXverse returns the
-        // ordinals address, the address the rest of the app signs and verifies with.
-        const { connectXverse } = await import("@/lib/wallet-utils");
-        address = await connectXverse();
-      } else if (type === "leather") {
-        if (!isLeatherAvailable()) {
-          throw new Error("Leather wallet not detected.");
-        }
-        // Leather exposes one RPC method, LeatherProvider.request('getAddresses')
-        // (leather.gitbook.io/developers, checked 2026-10-18). There is no
-        // requestAccounts() or getAddresses() method on the provider, so the
-        // old probe threw "Leather wallet API not supported" on every connect.
-        // Same call and taproot pick as the rest of the app.
-        const { connectLeather } = await import("@/lib/wallet-utils");
-        address = await connectLeather();
+  const connect = useCallback(
+    async (type: WalletType) => {
+      try {
+        await globalConnect(type);
+      } catch {
+        // GlobalWalletContext already sets `error` and clears `isConnecting`.
+        // AuthContext surfaces connection errors via `error` rather than throwing.
       }
-
-      const profile = address ? findProfileByAddress(address) : null;
-      setState((prev) => ({
-        ...prev,
-        walletAddress: address,
-        walletType: type,
-        isConnected: true,
-        isConnecting: false,
-        profile,
-        error: null,
-      }));
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to connect";
-      setState((prev) => ({ ...prev, isConnecting: false, error: message }));
-    }
-  }, []);
+    },
+    [globalConnect]
+  );
 
   const disconnect = useCallback(() => {
-    setState((prev) => ({
-      ...prev,
-      walletAddress: null,
-      walletType: null,
-      isConnected: false,
-      isConnecting: false,
-      profile: null,
-    }));
-  }, []);
+    globalDisconnect();
+    setProfile(null);
+  }, [globalDisconnect]);
 
-  const signMessage = useCallback(async (message: string) => {
-    if (!state.walletType || !state.walletAddress) {
-      throw new Error('Wallet not connected');
-    }
-    // Delegate to actual wallet signing — never use mock signatures
-    const { signWithWallet } = await import('@/lib/wallet-utils');
-    return signWithWallet(state.walletType, message, state.walletAddress);
-  }, [state.walletType, state.walletAddress]);
+  const signMessage = useCallback(
+    async (message: string) => {
+      if (!walletType || !walletAddress) {
+        throw new Error("Wallet not connected");
+      }
+      return globalSignMessage(message);
+    },
+    [walletType, walletAddress, globalSignMessage]
+  );
 
   const getBitmapBlocks = useCallback(async (): Promise<BitmapBlock[]> => {
-    if (!state.isConnected || !state.walletType) return [];
-    if (state.walletType === "unisat" && isUnisatAvailable()) {
+    if (!isConnected || !walletType) return [];
+    if (walletType === "unisat" && isUnisatAvailable()) {
       try {
         const result = await window.unisat!.getInscriptions(0, 100);
         return result.list
@@ -219,27 +178,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
     return [];
-  }, [state.isConnected, state.walletType]);
+  }, [isConnected, walletType]);
 
   const updateProfile = useCallback(
     (updates: Partial<AgentProfile> & { handle?: string }) => {
-      if (!state.walletAddress || !state.walletType) return null;
+      if (!walletAddress || !walletType) return null;
       const now = new Date().toISOString();
       const registry = getHandleRegistry();
       const profiles = getProfileRegistry<AgentProfile>();
 
-      if (!state.profile) {
+      if (!profile) {
         if (!updates.handle) return null;
         const handle = updates.handle.toLowerCase();
         const existingOwner = registry[handle];
-        if (existingOwner && existingOwner !== state.walletAddress) {
+        if (existingOwner && existingOwner !== walletAddress) {
           throw new Error("Handle already claimed.");
         }
-        const profile: AgentProfile = {
+        const created: AgentProfile = {
           handle,
           displayName: updates.displayName || handle,
-          walletAddress: state.walletAddress,
-          walletType: state.walletType,
+          walletAddress,
+          walletType,
           bitmapBlock: updates.bitmapBlock ?? 0,
           genomeHash: updates.genomeHash || "",
           avatar: updates.avatar,
@@ -248,49 +207,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           createdAt: now,
           updatedAt: now,
         };
-        profiles[handle] = profile;
-        registry[handle] = state.walletAddress;
+        profiles[handle] = created;
+        registry[handle] = walletAddress;
         setProfileRegistry(profiles);
         setHandleRegistry(registry);
-        setState((prev) => ({ ...prev, profile }));
-        return profile;
+        setProfile(created);
+        return created;
       }
 
-      const current = state.profile;
-      const profile: AgentProfile = {
-        ...current,
+      const updated: AgentProfile = {
+        ...profile,
         ...updates,
-        handle: current.handle,
-        walletAddress: current.walletAddress,
-        walletType: current.walletType,
+        handle: profile.handle,
+        walletAddress: profile.walletAddress,
+        walletType: profile.walletType,
         updatedAt: now,
       };
-      profiles[profile.handle] = profile;
+      profiles[updated.handle] = updated;
       setProfileRegistry(profiles);
-      setState((prev) => ({ ...prev, profile }));
-      return profile;
+      setProfile(updated);
+      return updated;
     },
-    [state.walletAddress, state.walletType, state.profile]
+    [walletAddress, walletType, profile]
   );
 
   const deleteProfile = useCallback(() => {
-    if (!state.profile) return;
+    if (!profile) return;
     const registry = getHandleRegistry();
     const profiles = getProfileRegistry<AgentProfile>();
-    delete registry[state.profile.handle];
-    delete profiles[state.profile.handle];
+    delete registry[profile.handle];
+    delete profiles[profile.handle];
     setHandleRegistry(registry);
     setProfileRegistry(profiles);
-    setState((prev) => ({ ...prev, profile: null }));
-  }, [state.profile]);
-
-  const clearError = useCallback(() => {
-    setState((prev) => ({ ...prev, error: null }));
-  }, []);
+    setProfile(null);
+  }, [profile]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
-      ...state,
+      walletAddress,
+      walletType,
+      isConnected,
+      isConnecting,
+      profile,
+      availableWallets,
+      error,
       connect,
       disconnect,
       signMessage,
@@ -298,11 +258,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       updateProfile,
       deleteProfile,
       refreshProfile,
+      refreshWallets,
       clearError,
       generateGenomeHash,
     }),
     [
-      state,
+      walletAddress,
+      walletType,
+      isConnected,
+      isConnecting,
+      profile,
+      availableWallets,
+      error,
       connect,
       disconnect,
       signMessage,
@@ -310,12 +277,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       updateProfile,
       deleteProfile,
       refreshProfile,
+      refreshWallets,
       clearError,
       generateGenomeHash,
     ]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const existingGlobalWallet = useOptionalGlobalWallet();
+  if (!existingGlobalWallet) {
+    return (
+      <GlobalWalletProvider>
+        <AuthProviderInner>{children}</AuthProviderInner>
+      </GlobalWalletProvider>
+    );
+  }
+  return <AuthProviderInner>{children}</AuthProviderInner>;
 }
 
 export function useAuth(): AuthContextValue {

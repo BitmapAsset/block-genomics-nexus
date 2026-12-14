@@ -44,21 +44,29 @@ function fetchHeight(): Promise<number | null> {
   return cache.promise;
 }
 
+/** Test seam: clear the module-level cache between test cases. */
+export function __resetBlockHeightCache(): void {
+  cache.height = null;
+  cache.ts = 0;
+  cache.promise = null;
+}
+
 export function useBlockHeight(refreshInterval = STALE_MS): number | null {
-  const [height, setHeight] = useState<number | null>(cache.height);
+  // Always start with null so the first client render matches server HTML even
+  // when another consumer already populated the module-level cache.
+  const [height, setHeight] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
 
     async function refresh() {
       const now = Date.now();
-      // Only fetch if cache is stale
-      if (now - cache.ts > STALE_MS || cache.height === null) {
-        const h = await fetchHeight();
-        if (!cancelled) setHeight(h);
-      } else if (cache.height !== null) {
+      if (cache.height !== null && now - cache.ts <= STALE_MS) {
         if (!cancelled) setHeight(cache.height);
+        return;
       }
+      const h = await fetchHeight();
+      if (!cancelled) setHeight(h);
     }
 
     refresh();

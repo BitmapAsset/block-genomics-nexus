@@ -9,9 +9,9 @@
 
 import { BLOCK_EDGE_M } from '@/lib/world-scale';
 import { formatBytes, formatNumber } from '@/lib/genome-utils';
-import type { BlockOwnership, BlockPageData } from '@/lib/blockPageData';
+import { verifiedOnDeedRule, type BlockOwnership, type BlockPageData } from '@/lib/blockPageData';
 import type { ChipTone } from '@/components/ui/chip';
-import { ageOf, type DeedStatus } from './deed-status';
+import { ageOf, hasQuorumFailure, isFreshAgreement, outageBadge, type DeedStatus } from './deed-status';
 
 const NB = ' ';
 
@@ -73,21 +73,43 @@ export function deedChipView(
   }
   switch (status.key) {
     case 'verified': {
+      if (!isFreshAgreement(ownership, now)) {
+        if (ownership.availability?.quorumReason === 'disputed') {
+          return { text: 'Sources disagree · rechecking', tone: 'warn', state: 'holder-disputed' };
+        }
+        if (verifiedOnDeedRule(ownership) && !ownership.deed?.unreachableSince && !hasQuorumFailure(ownership)) {
+          const rawCheckedAt = ownership.deed?.checkedAt ?? ownership.availability?.lastVerifiedAt ?? null;
+          const checkedAt = rawCheckedAt && Number.isFinite(Date.parse(rawCheckedAt)) ? rawCheckedAt : null;
+          return {
+            text: checkedAt ? `Last verified ${ageOf(checkedAt, now)}` : 'Last verified',
+            tone: 'neutral',
+            state: 'stale',
+          };
+        }
+        return { text: outageBadge(ownership, now), tone: 'warn', state: 'unreachable' };
+      }
       const checked = ownership.deed?.checkedAt ?? null;
       return {
         text: `Deed verified on Bitcoin${checked ? ` · ${ageOf(checked, now)}` : ''}`,
-        tone: ownership.inSync === true ? 'ok' : 'neutral',
+        tone: 'ok',
         state: status.key,
       };
     }
-    case 'unreachable': {
-      const last = ownership.availability?.lastVerifiedAt ?? null;
+    case 'stale':
+      return { text: status.badge, tone: 'neutral', state: status.key };
+    case 'registry-behind':
+      return { text: status.badge, tone: 'warn', state: status.key };
+    case 'unreachable':
+      if (ownership.availability?.quorumReason === 'disputed') {
+        return { text: 'Sources disagree · rechecking', tone: 'warn', state: 'holder-disputed' };
+      }
       return {
-        text: `Deed not checked${last ? ` · last verified ${ageOf(last, now)}` : ''}`,
+        text: outageBadge(ownership, now),
         tone: 'warn',
         state: status.key,
       };
-    }
+    case 'holder-disputed':
+      return { text: 'Sources disagree · rechecking', tone: 'warn', state: status.key };
     case 'disputed':
       return { text: status.badge, tone: 'warn', state: status.key };
     case 'no-deed-found':
@@ -108,12 +130,14 @@ export interface GuardianChipView {
   state: string;
 }
 
-/** "Guardian <name> · <state>", or "No guardian yet". Null when the guardian lookup failed. */
+/** "Guardian <name> · <state>" (without duplicating a leading "Guardian"), or "No guardian yet". Null when degraded. */
 export function guardianChipView(
   guardian: { name: string; label: string; tone: ChipTone; key: string } | null,
   degraded: boolean,
 ): GuardianChipView | null {
   if (degraded) return null;
   if (!guardian) return { text: 'No guardian yet', tone: 'neutral', state: 'none' };
-  return { text: `Guardian ${guardian.name} · ${guardian.label}`, tone: guardian.tone, state: guardian.key };
+  const name = guardian.name.trim();
+  const title = !name ? 'Guardian' : /^guardian/i.test(name) ? name : `Guardian ${name}`;
+  return { text: `${title} · ${guardian.label}`, tone: guardian.tone, state: guardian.key };
 }

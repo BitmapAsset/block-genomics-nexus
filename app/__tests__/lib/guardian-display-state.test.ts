@@ -66,8 +66,8 @@ describe('guardianDisplayState', () => {
     expect({ key: d.key, label: d.label, live: d.live }).toEqual(guardianCardState(view, NOW));
   });
 
-  it('tones: answers-chat and a fresh self-hosted beat are ok; the rest neutral; never ok for a stale or paused one', () => {
-    expect(display(g(), null).tone).toBe('ok');
+  it('tones: fresh self-hosted beat is ok; hosted LLM without health signal is neutral "Takes messages"; stale or paused are neutral', () => {
+    expect(display(g(), null)).toMatchObject({ key: 'takes-messages', label: 'Takes messages', tone: 'neutral' });
     expect(display(g({ llmConfigured: false }), null).tone).toBe('neutral');
     expect(display(g({ selfHosted: true, lastHeartbeat: new Date(NOW - 5 * 60_000).toISOString() }), null).tone).toBe('ok');
     expect(display(g({ selfHosted: true, lastHeartbeat: new Date(NOW - 30 * H).toISOString() }), null).tone).toBe('neutral');

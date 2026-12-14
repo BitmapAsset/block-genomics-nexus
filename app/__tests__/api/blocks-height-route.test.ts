@@ -14,6 +14,7 @@
 
 const mockFindUnique = jest.fn();
 const mockUpdate = jest.fn();
+const mockProfileFindMany = jest.fn();
 const mockGetBlockHashAtHeight = jest.fn();
 
 jest.mock('@/lib/prisma', () => ({
@@ -22,6 +23,9 @@ jest.mock('@/lib/prisma', () => ({
     block: {
       findUnique: (...a: unknown[]) => mockFindUnique(...(a as [])),
       update: (...a: unknown[]) => mockUpdate(...(a as [])),
+    },
+    blockProfile: {
+      findMany: (...a: unknown[]) => mockProfileFindMany(...(a as [])),
     },
   },
 }));
@@ -75,6 +79,7 @@ const blockRow = (over: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   mockFindUnique.mockReset().mockResolvedValue(null);
   mockUpdate.mockReset().mockResolvedValue({});
+  mockProfileFindMany.mockReset().mockResolvedValue([]);
   mockGetBlockHashAtHeight.mockReset().mockResolvedValue(null);
 });
 
@@ -160,5 +165,86 @@ describe('response shape', () => {
 
   it('404s an unknown block', async () => {
     expect((await call('123456')).status).toBe(404);
+  });
+});
+
+describe('owner identity resolution', () => {
+  const OWNER_WALLET = 'bc1pownerwallet0000000000000000000000000000000000000000000';
+  const OTHER_WALLET = 'bc1potherwallet0000000000000000000000000000000000000000000';
+
+  const ownedBlock = () =>
+    blockRow({
+      height: 720143,
+      ownerAddress: OWNER_WALLET,
+      owner: {
+        walletAddress: OWNER_WALLET,
+        handle: 'global_owner',
+        avatar: null,
+        tier: 1,
+        resolvedTier: 1,
+      },
+    });
+
+  it('prefers the block-scoped profile handle for the owner wallet and keeps accountHandle', async () => {
+    mockFindUnique.mockResolvedValue(ownedBlock());
+    mockProfileFindMany.mockResolvedValue([
+      { walletAddress: OWNER_WALLET, handle: 'block_720143_owner' },
+    ]);
+
+    const res = await call('720143');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.owner.handle).toBe('block_720143_owner');
+    expect(res.body.data.owner.accountHandle).toBe('global_owner');
+    expect(mockProfileFindMany).toHaveBeenCalledWith({
+      where: { blockHeight: 720143, walletAddress: OWNER_WALLET },
+      orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+      select: { walletAddress: true, handle: true },
+    });
+  });
+
+  it('ignores a block profile belonging to another wallet', async () => {
+    mockFindUnique.mockResolvedValue(ownedBlock());
+    mockProfileFindMany.mockResolvedValue([
+      { walletAddress: OTHER_WALLET, handle: 'previous_owner' },
+    ]);
+
+    const res = await call('720143');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.owner.handle).toBe('global_owner');
+    expect(res.body.data.owner.accountHandle).toBe('global_owner');
+  });
+
+  it('keeps the user handle when no block profile exists', async () => {
+    mockFindUnique.mockResolvedValue(ownedBlock());
+    mockProfileFindMany.mockResolvedValue([]);
+
+    const res = await call('720143');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.owner.handle).toBe('global_owner');
+    expect(res.body.data.owner.accountHandle).toBe('global_owner');
+  });
+
+  it('keeps the user handle and still returns 200 when the block profile query throws', async () => {
+    mockFindUnique.mockResolvedValue(ownedBlock());
+    mockProfileFindMany.mockRejectedValue(new Error('db unavailable'));
+
+    const res = await call('720143');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.owner.handle).toBe('global_owner');
+    expect(res.body.data.owner.accountHandle).toBe('global_owner');
+  });
+
+  it('does not query block profiles for an unowned block', async () => {
+    mockFindUnique.mockResolvedValue(blockRow({ owner: null }));
+
+    const res = await call('840000');
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.owner).toBeNull();
+    expect(mockProfileFindMany).not.toHaveBeenCalled();
   });
 });

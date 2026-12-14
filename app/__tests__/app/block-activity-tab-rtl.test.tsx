@@ -137,13 +137,16 @@ it('three events: newest first, each with its time, summary and proof link', asy
   expect(items[2].textContent).toContain('deed holder bc1pex…8978');
 });
 
-it('{enabled:false}: the section is the dark build list under "Built here"', async () => {
+// Activity is signed events only (the build list lives in the World tab), so with the
+// event store off it shows its empty state, never the unsigned build rows.
+it('{enabled:false}: the section is the empty state, not the build list', async () => {
   mockListBlockEvents.mockResolvedValue({ format: 'bg-event/1', enabled: false, events: [] });
   const panel = await activityPanel();
   const html = panel.innerHTML;
   expect(within(panel).getByRole('heading', { name: 'Activity' })).toBeTruthy();
-  expect(panel.textContent).toContain('Built here · 2 objects · last change Oct 3, 2026');
-  expect(within(panel).getAllByRole('listitem')).toHaveLength(2);
+  expect(panel.textContent).toContain('Nothing has happened here yet');
+  expect(panel.textContent).not.toContain('Built here');
+  expect(within(panel).queryAllByRole('listitem')).toHaveLength(0);
   expect(within(panel).queryByRole('link', { name: 'proof ↗' })).toBeNull();
 
   if (process.env.BG_ACTIVITY_GOLDEN_WRITE === '1') {

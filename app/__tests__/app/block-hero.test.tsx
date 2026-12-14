@@ -23,6 +23,7 @@ jest.mock('@/app/(site)/block/[height]/deed-recheck', () => ({
 
 import Hero from '@/app/(site)/block/[height]/hero';
 import BlockArt from '@/app/(site)/block/[height]/block-art';
+import BlockLoading from '@/app/(site)/block/[height]/loading';
 import { deedStatus } from '@/app/(site)/block/[height]/deed-status';
 import type { BlockOwnership, BlockPageData } from '@/lib/blockPageData';
 
@@ -138,13 +139,37 @@ describe('hero, server HTML', () => {
     expect(html).not.toContain('Nobody has inscribed');
   });
 
-  it('unreachable: "Deed not checked", with "last verified" only when the server has that time', () => {
+  it('unreachable: "Unverified · Bitcoin unreachable" without lastVerifiedAt, and "Last verified <age> · chain unreachable" with it', () => {
     const without = hero(data({ claimed: true, ownership: unreachable(null) }));
-    expect(without).toMatch(/data-chip="deed"[^>]*>(<span[^>]*><\/span>)?<span[^>]*>Deed not checked<\/span>/);
-    expect(without).not.toContain('last verified');
+    expect(without).toContain('Unverified · Bitcoin unreachable');
+    expect(without).toContain('data-tone="warn"');
+    expect(without).not.toContain('Deed not checked');
+    expect(without).not.toContain('Last verified');
     const withTime = hero(data({ claimed: true, ownership: unreachable(new Date(NOW - 6 * 86_400_000).toISOString()) }));
-    expect(withTime).toContain('Deed not checked · last verified 6 days ago');
+    expect(withTime).toContain('Last verified 6 days ago · chain unreachable');
     expect(withTime).toContain('data-tone="warn"');
+    expect(withTime).not.toContain('Deed not checked');
+  });
+
+  it('one_source and disputed quorum reasons map to their amber chips', () => {
+    const last = new Date(NOW - 12 * 60_000).toISOString();
+    const oneSourceOwnership = {
+      ...unreachable(last),
+      availability: { chain: 'unavailable', unavailableSince: null, lastVerifiedAt: last, quorumReason: 'one_source' },
+      deed: { verdict: 'canonical', canonicalId: 'storedidfortest0i0', checkedAt: null, unreachableSince: null },
+    } as unknown as BlockOwnership;
+    const oneSourceHtml = hero(data({ claimed: true, ownership: oneSourceOwnership }));
+    expect(oneSourceHtml).toContain('Last verified 12 min ago · 1 of 2 sources');
+    expect(oneSourceHtml).toContain('data-tone="warn"');
+
+    const disputedOwnership = {
+      ...unreachable(last),
+      availability: { chain: 'unavailable', unavailableSince: null, lastVerifiedAt: last, quorumReason: 'disputed' },
+      deed: { verdict: 'canonical', canonicalId: 'storedidfortest0i0', checkedAt: null, unreachableSince: null },
+    } as unknown as BlockOwnership;
+    const disputedHtml = hero(data({ claimed: true, ownership: disputedOwnership }));
+    expect(disputedHtml).toContain('Sources disagree · rechecking');
+    expect(disputedHtml).toContain('data-tone="warn"');
   });
 
   it('unclaimed: "Not on Block Genomics"; degraded: "Ownership unavailable"', () => {
@@ -152,15 +177,77 @@ describe('hero, server HTML', () => {
     expect(hero(data({ degraded: true }))).toContain('Ownership unavailable');
   });
 
-  it('the guardian chip: its name and state, or "No guardian yet"', () => {
+  it('the guardian chip: its name and state without duplicating a leading Guardian, or "No guardian yet"', () => {
     expect(hero(data())).toContain('No guardian yet');
-    expect(hero(data(), { name: 'Atlas', label: 'Answers chat', tone: 'ok', key: 'answers-chat' })).toContain('Guardian Atlas · Answers chat');
+    expect(hero(data(), { name: 'Atlas', label: 'Takes messages', tone: 'neutral', key: 'takes-messages' })).toContain(
+      'Guardian Atlas · Takes messages',
+    );
+    const deduped = hero(data(), { name: 'Guardian', label: 'Takes messages', tone: 'neutral', key: 'takes-messages' });
+    expect(deduped).toContain('Guardian · Takes messages');
+    expect(deduped).not.toContain('Guardian Guardian');
+    const dedupedCase = hero(data(), { name: 'guardian 840000', label: 'Takes messages', tone: 'neutral', key: 'takes-messages' });
+    expect(dedupedCase).toContain('guardian 840000 · Takes messages');
+    expect(dedupedCase).not.toContain('Guardian guardian');
   });
 
   it('DeedRecheck is there while a check is pending', () => {
     expect(hero(data())).not.toContain('data-testid="deed-recheck"');
     const html = hero(data({ claimed: true, ownership: { ...unreachable(null), checkPending: true } }));
     expect(html).toContain('data-testid="deed-recheck"');
+  });
+
+  it('identity block, chips and primary CTA precede the art in DOM order', () => {
+    const g = { name: 'Atlas', label: 'Answers chat', tone: 'ok' as const, key: 'answers-chat' };
+    const html = hero(data(), g);
+    const artIdx = html.indexOf('data-testid="hero-art"');
+    const imgIdx = html.indexOf('<img');
+    expect(artIdx).toBeGreaterThan(-1);
+    expect(imgIdx).toBeGreaterThan(artIdx);
+    for (const marker of [
+      'data-testid="hero-identity"',
+      'data-testid="hero-eyebrow"',
+      '<h1',
+      'data-testid="deed-chip"',
+      'data-testid="guardian-chip"',
+      'data-primary',
+    ]) {
+      const idx = html.indexOf(marker);
+      expect(idx).toBeGreaterThan(-1);
+      expect(idx).toBeLessThan(artIdx);
+    }
+
+    const d = data();
+    const { container } = render(<Hero data={d} status={null} guardian={g} guardianDegraded={false} now={NOW} />);
+    const identity = container.querySelector('[data-testid="hero-identity"]');
+    const art = container.querySelector('[data-testid="hero-art"]');
+    const primary = container.querySelector('[data-primary]');
+    const img = container.querySelector('img');
+    expect(identity && art && primary && img).toBeTruthy();
+    expect(identity!.compareDocumentPosition(art!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(primary!.compareDocumentPosition(img!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  });
+
+  it('the art keeps fetchPriority="high"', () => {
+    const html = hero(data());
+    const img = html.match(/<img[^>]*>/)?.[0] ?? '';
+    expect(img).toMatch(/fetchpriority="high"/i);
+  });
+
+  it('hero and loading skeleton switch to two columns at 840 px and keep identity before art', () => {
+    const heroHtml = hero(data());
+    expect(heroHtml).toContain('min-[840px]:grid-cols-');
+    expect(heroHtml).toContain('min-[1200px]:grid-cols-[minmax(0,1fr)_576px]');
+
+    const loadingHtml = renderToStaticMarkup(<BlockLoading />);
+    expect(loadingHtml).toContain('min-[840px]:grid-cols-');
+    expect(loadingHtml).toContain('min-[1200px]:grid-cols-[minmax(0,1fr)_576px]');
+    expect(loadingHtml).toContain('min-[840px]:grid-cols-2');
+    expect(loadingHtml).toContain('min-[1200px]:grid-cols-3');
+    const loadingHeroStart = loadingHtml.indexOf('data-testid="block-loading-hero"');
+    const textColIdx = loadingHtml.indexOf('min-w-0', loadingHeroStart);
+    const artBoxIdx = loadingHtml.indexOf('aspect-square', loadingHeroStart);
+    expect(textColIdx).toBeGreaterThan(loadingHeroStart);
+    expect(artBoxIdx).toBeGreaterThan(textColIdx);
   });
 });
 
