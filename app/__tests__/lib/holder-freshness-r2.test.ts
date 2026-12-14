@@ -1,6 +1,6 @@
 /**
- * Review 2026-12-14, finding 3: can the deed chip (block page) or the proof page's holder row read
- * "verified" / "Two sources agree" without a fresh two-host agreement? Each case runs through the
+ * Review 2026-12-14, finding 3: can the block page's deed chip read "verified" without a fresh
+ * two-host agreement? Each case runs through the
  * real functions: owner-freshness (observations, availability, invalidation), publicOwnerLookup
  * (render cache), resolveDeedOwnership and deedStatus. Only the network answers are mocked
  * (ord and the Esplora sat tracker) and the clock is fixed.
