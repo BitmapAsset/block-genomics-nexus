@@ -58,7 +58,13 @@ const VERIFY_PHASE_LINE: Record<KnockPhase, string> = {
 
 /** Says exactly which visits were checked: the whole log, or only the newest ones shown. */
 export function chainLine(count: number, wholeLog: boolean, valid: boolean): string {
-  const which = wholeLog ? (count === 1 ? 'The only visit' : `All ${count} visits`) : `The newest ${count} visits`;
+  const which = wholeLog
+    ? count === 1
+      ? 'The only visit'
+      : `All ${count} visits`
+    : count === 1
+      ? 'The newest visit'
+      : `The newest ${count} visits`;
   const links = count === 1 ? 'its chain link' : 'their chain links';
   return `${which}; ${links} ${valid ? (count === 1 ? 'checks out' : 'check out') : count === 1 ? 'does not check out' : 'do not check out'}`;
 }
@@ -609,8 +615,8 @@ function LogRow({ entry, doorLabel }: { entry: RowEntry; doorLabel: string }) {
             address.
           </p>
           <p className="break-all">
-            Each entry also carries the fingerprint of the one before it ({entry.prevHash.slice(0, 18)}…), so an edited or
-            removed entry breaks the chain. This entry: {entry.entryHash.slice(0, 18)}…
+            Each entry also carries the fingerprint of the one before it ({String(entry.prevHash ?? '').slice(0, 18)}…), so an edited or
+            removed entry breaks the chain. This entry: {String(entry.entryHash ?? '').slice(0, 18)}…
           </p>
         </div>
       </details>

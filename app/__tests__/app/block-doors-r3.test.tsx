@@ -109,7 +109,8 @@ describe('R3-N1 the owner log: one newest-first request, cancelled when stale, e
       return answer;
     });
     await waitFor(() => expect(screen.getByTestId('door-log-chain').getAttribute('data-chain')).toBe('broken'));
-    expect(screen.getByTestId('door-log-chain').textContent).toBe('All 7 visits; their chain links do not check out');
+    // Round 4 (F1): rows #8..#1 with #5 missing are not the whole log.
+    expect(screen.getByTestId('door-log-chain').textContent).toBe('The newest 7 visits; their chain links do not check out');
   });
 
   it('R3-N1c a knock cancels the log read still in flight', async () => {
@@ -275,5 +276,48 @@ describe('R3-QC browser check of round 2 (doorqc N3, N4)', () => {
     expect(list.className).not.toMatch(/grid-cols-2/);
     const item = list.querySelector('li')!;
     expect(item.className.split(/\s+/)).toEqual(expect.arrayContaining(['min-w-0', 'flex-[1_1_420px]']));
+  });
+});
+
+describe('R4-F1 the client chain check and its wording at the edges (NEON-REVIEW3 F1)', () => {
+  /** Owner verified; the log route answers the fixture page for `all`, then `edit` changes it (server still says valid). */
+  async function ownerSees(all: ReturnType<typeof visitLog>, edit: (logs: Record<string, unknown>[]) => Record<string, unknown>[]) {
+    as(FAKE_OWNER);
+    net.on('GET', listPath(), ok(listData([doorRecord()])));
+    net.on('POST', '/api/v1/session/start', ok({ message: 'session message' }));
+    net.on('POST', '/api/v1/session/verify', ok({ token: TOKEN, verifiedBlocks: [HEIGHT] }));
+    net.on('GET', /\/log/, (c) => {
+      const answer = logRouteAnswer(all, c.url, `Bearer ${TOKEN}`);
+      if (answer === 'network') return answer;
+      const body = answer.body as { data: { logs: Record<string, unknown>[]; chainValid: boolean } };
+      body.data.logs = edit(body.data.logs);
+      body.data.chainValid = true;
+      return answer;
+    });
+    render(<DoorsSection height={HEIGHT} owner={OWNER} />);
+    fireEvent.click(await screen.findByTestId('doors-verify'));
+    await screen.findByTestId('doors-add');
+    return waitFor(() => screen.getByTestId('door-log-chain'));
+  }
+
+  it('R4-F1a rows without hashes: "do not check out", and the rows still render', async () => {
+    const line = await ownerSees(visitLog(2), (logs) => logs.map((e) => ({ ...e, prevHash: undefined, entryHash: undefined })));
+    expect(line.textContent).toBe('All 2 visits; their chain links do not check out');
+    expect(screen.getAllByTestId('door-log-row')).toHaveLength(2);
+  });
+
+  it('R4-F1b visit #1 whose prevHash is not the genesis value: "does not check out"', async () => {
+    const line = await ownerSees(visitLog(1), (logs) => logs.map((e) => ({ ...e, prevHash: 'sha256:' + '1'.repeat(64) })));
+    expect(line.textContent).toBe('The only visit; its chain link does not check out');
+  });
+
+  it('R4-F1c rows #8..#1 with #5 missing are not "All"', async () => {
+    const line = await ownerSees(visitLog(8), (logs) => logs.filter((e) => e.seq !== 5));
+    expect(line.textContent).toBe('The newest 7 visits; their chain links do not check out');
+  });
+
+  it('R4-F1d a lone row #2: "The newest visit" (singular)', async () => {
+    const line = await ownerSees(visitLog(2), (logs) => logs.filter((e) => e.seq === 2));
+    expect(line.textContent).toBe('The newest visit; its chain link checks out');
   });
 });

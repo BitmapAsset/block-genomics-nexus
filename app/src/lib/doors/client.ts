@@ -10,6 +10,7 @@
 
 import type { DoorChallengeData, DoorVisitLogEntry, OwnerDoor, PublicDoor } from './types';
 import type { DoorLogPageData, OpenDoorSuccessData } from './server';
+import { DOOR_GENESIS_PREV_HASH } from './types';
 
 /** A step stopped because the caller aborted (wallet changed, card gone, block changed). Never shown. */
 export type Aborted = { kind: 'aborted' };
@@ -352,9 +353,16 @@ export type LogResult =
 
 /** Newest-first rows must count down by one and each must name the next one's hash as its predecessor. */
 function linksContinue(logs: DoorVisitLogEntry[]): boolean {
-  for (let i = 0; i + 1 < logs.length; i++) {
-    if (logs[i].seq !== logs[i + 1].seq + 1) return false;
-    if (logs[i].prevHash !== logs[i + 1].entryHash) return false;
+  const isHash = (h: unknown) => typeof h === 'string' && h.length > 0;
+  for (let i = 0; i < logs.length; i++) {
+    const row = logs[i];
+    if (!isHash(row.entryHash) || !isHash(row.prevHash)) return false;
+    // The first visit links to the genesis value, nothing else.
+    if (row.seq === 1 && row.prevHash !== DOOR_GENESIS_PREV_HASH) return false;
+    if (i + 1 < logs.length) {
+      if (row.seq !== logs[i + 1].seq + 1) return false;
+      if (row.prevHash !== logs[i + 1].entryHash) return false;
+    }
   }
   return true;
 }
@@ -392,7 +400,8 @@ export async function fetchDoorLog(input: {
   return {
     kind: 'ok',
     logs,
-    wholeLog: logs.length === 0 || logs[logs.length - 1].seq === 1,
+    // The whole log only when it runs from #1 up to the newest without a gap.
+    wholeLog: logs.length === 0 || (logs[logs.length - 1].seq === 1 && logs[0].seq === logs.length),
     chainValid: body.data.chainValid === true && ordered && linksContinue(logs),
   };
 }
