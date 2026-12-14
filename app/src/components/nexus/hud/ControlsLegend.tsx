@@ -3,9 +3,9 @@
 /*
  * Toggleable controls list for the 3D world viewer.
  * Lists only controls that work today (touch-only rows on phones).
- * Desktop anchors at bottom-left of the viewer (clear of the right block panel
- * and bottom-left overlays); phones mount inline at the end of the HUD's mode
- * row and open the dialog below that row.
+ * Mounts inside the HUD's left/top column below the readouts (phone: right end
+ * of the ruler's row; desktop: its own row directly under the ruler) and opens
+ * the dialog below its trigger, with no bottom-* anchoring anywhere.
  * Opens with the "?" button, "?" or H; closes with Escape, the button,
  * or a click outside, returning focus to the "?" button.
  */
@@ -149,11 +149,11 @@ export default function ControlsLegend({
       role="dialog"
       aria-labelledby={titleId}
       data-testid="world-controls-legend"
-      className={`${HUD_GLASS_PANEL} pointer-events-auto ${
-        phone ? 'absolute left-0 top-full z-20 mt-2' : 'mb-2'
-      } w-[320px] max-w-[calc(100vw-24px)] rounded-[16px] p-4 text-[13px] text-white/90 shadow-xl`}
+      className={`${HUD_GLASS_PANEL} pointer-events-auto absolute ${
+        phone ? 'right-0' : 'left-0'
+      } top-full z-20 mt-2 w-[320px] max-w-[calc(100vw-24px)] rounded-[16px] p-3.5 text-[13px] text-white/90 shadow-xl`}
     >
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <div className="mb-2 flex items-center justify-between gap-2">
         <h2 id={titleId} className="text-[14px] font-semibold text-white">
           Controls
         </h2>
@@ -167,11 +167,11 @@ export default function ControlsLegend({
         </button>
       </div>
 
-      <dl className="flex flex-col gap-2">
+      <dl className="flex flex-col gap-1.5">
         {rows.map((row) => (
           <div
             key={row.label}
-            className="flex items-baseline justify-between gap-3 border-t border-white/10 pt-2 first:border-t-0 first:pt-0"
+            className="flex items-baseline justify-between gap-3 border-t border-white/10 pt-1.5 first:border-t-0 first:pt-0"
           >
             <dt className="shrink-0 font-medium text-white/70">{row.label}</dt>
             <dd className={`text-right font-mono text-[12px] ${HUD_LIVE_DATA}`}>
@@ -188,21 +188,12 @@ export default function ControlsLegend({
       ref={boxRef}
       className={
         phone
-          ? 'pointer-events-none flex shrink-0 items-center'
-          : 'pointer-events-none absolute bottom-[calc(88px+env(safe-area-inset-bottom))] left-3 z-20 flex flex-col items-start'
+          ? 'pointer-events-none relative col-start-2 flex shrink-0 items-center justify-self-end'
+          : 'pointer-events-none relative flex flex-col items-start self-start'
       }
     >
-      {phone ? (
-        <>
-          {trigger}
-          {panel}
-        </>
-      ) : (
-        <>
-          {panel}
-          {trigger}
-        </>
-      )}
+      {trigger}
+      {panel}
     </div>
   );
 }

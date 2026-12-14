@@ -100,7 +100,7 @@ describe('ControlsLegend rows', () => {
 });
 
 describe('ControlsLegend placements and phone interactions', () => {
-  it('phone: trigger is inline (not bottom-right) with 44 px target; panel opens below and fits 360', () => {
+  it('phone: trigger sits inline at the right end of the ruler row with a 44 px target; panel opens below and fits 360', () => {
     render(<ControlsLegend phone={true} />);
     const trigger = screen.getByRole('button', { name: 'Controls (?)' });
     const wrap = trigger.parentElement as HTMLElement;
@@ -109,17 +109,23 @@ describe('ControlsLegend placements and phone interactions', () => {
     expect(trigger.textContent).toBe('?');
     expect(trigger.className).toMatch(/min-h-\[(44|48)px\]/);
     expect(trigger.className).toMatch(/min-w-\[(44|48)px\]/);
+    expect(wrap.className).toContain('relative');
+    expect(wrap.className).toContain('col-start-2');
+    expect(wrap.className).toContain('justify-self-end');
     expect(wrap.className).not.toContain('absolute');
     expect(wrap.className).not.toContain('right-');
     expect(wrap.className).not.toContain('bottom-');
 
     fireEvent.click(trigger);
     const panel = screen.getByTestId('world-controls-legend');
+    expect(panel.className).toContain('absolute');
     expect(panel.className).toContain('top-full');
-    expect(panel.className).toContain('left-0');
+    expect(panel.className).toContain('right-0');
     expect(panel.className).toContain('mt-2');
+    expect(panel.className).toContain('w-[320px]');
     expect(panel.className).toContain('max-w-[calc(100vw-24px)]');
     expect(panel.className).not.toContain('mb-2');
+    expect(panel.className).not.toContain('bottom-');
 
     fireEvent.click(trigger);
     expect(screen.queryByTestId('world-controls-legend')).toBeNull();
@@ -158,22 +164,27 @@ describe('ControlsLegend placements and phone interactions', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('desktop: anchors bottom-left (clear of the right block panel) and opens panel above', () => {
+  it('desktop: trigger sits inline on its own row (no bottom-* anchoring) and opens panel below to the right', () => {
     render(<ControlsLegend phone={false} />);
     const trigger = screen.getByTestId('world-controls-trigger');
     const wrap = trigger.parentElement as HTMLElement;
 
-    expect(wrap.className).toContain('absolute');
-    expect(wrap.className).toContain('left-3');
-    expect(wrap.className).toContain('bottom-[calc(88px+env(safe-area-inset-bottom))]');
-    expect(wrap.className).toContain('items-start');
+    expect(wrap.className).toContain('relative');
+    expect(wrap.className).toContain('self-start');
+    expect(wrap.className).not.toContain('absolute');
+    expect(wrap.className).not.toContain('bottom-');
+    expect(wrap.className).not.toContain('left-3');
     expect(wrap.className).not.toContain('right-');
-    expect(wrap.className).not.toContain('top-');
 
     fireEvent.click(trigger);
     const panel = screen.getByTestId('world-controls-legend');
-    expect(panel.className).toContain('mb-2');
+    expect(panel.className).toContain('absolute');
+    expect(panel.className).toContain('top-full');
+    expect(panel.className).toContain('left-0');
+    expect(panel.className).toContain('mt-2');
+    expect(panel.className).toContain('w-[320px]');
     expect(panel.className).toContain('max-w-[calc(100vw-24px)]');
-    expect(panel.className).not.toContain('top-full');
+    expect(panel.className).not.toContain('mb-2');
+    expect(panel.className).not.toContain('bottom-');
   });
 });

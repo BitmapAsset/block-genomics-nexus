@@ -232,7 +232,7 @@ export default function WorldHud(props: WorldHudProps) {
       {/* On phones the column spans the width under the title (one caption line or none) and starts at 64 px like
           desktop's; it takes no taps itself (its gaps pass them to the scene). */}
       <div className={phone ? 'pointer-events-none absolute left-3 right-3 top-16 flex max-w-[420px] flex-col gap-2' : 'pointer-events-none absolute left-3 top-16 flex w-[220px] max-w-[calc(100vw-24px)] flex-col gap-2'}>
-        <div role="group" aria-label="View" className={phone ? 'relative flex flex-row items-center gap-2 max-w-[calc(100%-52px)]' : 'flex flex-col gap-2'}>
+        <div role="group" aria-label="View" className={phone ? 'flex flex-row items-center gap-2 max-w-[calc(100%-77px)]' : 'flex flex-col gap-2'}>
           <button
             ref={flyRef}
             type="button"
@@ -294,14 +294,6 @@ export default function WorldHud(props: WorldHudProps) {
               </div>
             )}
           </div>
-          {phone && (
-            <ControlsLegend
-              phone
-              open={legendOpen}
-              onOpenChange={setLegendOpen}
-              bindHotkey={false}
-            />
-          )}
         </div>
 
         {(isFly || isWalk) && (
@@ -367,13 +359,37 @@ export default function WorldHud(props: WorldHudProps) {
           </div>
         )}
 
-        {/* The chip and the ruler live in the HUD's own column, clear of the hover card and the reaction bar at
-            bottom-left. While the tour is on, the ruler's row is reserved from the first frame, so nothing moves
-            when it appears. */}
-        <span data-testid="world-scale-chip" className={`${panelClass} pointer-events-auto self-start rounded-full px-3 py-1.5 text-[12px] text-text-2`}>
-          {worldScaleChip(parcels)}
-        </span>
-        {isFly && autoTour && <div data-testid="world-ruler-slot" className="h-[32px] self-start">{ruler}</div>}
+        {/* The chip, the ruler and the controls button live in the HUD's own column, clear of the hover card and
+            the reaction bar at bottom-left. While the tour is on, the ruler's row is reserved from the first frame,
+            so nothing moves when it appears. Phones (336 px at 360) fit the ruler (max 242 px) and the 44 px "?" on
+            one row; desktop's 220 px column puts "?" on its own row directly under the ruler. */}
+        {phone ? (
+          <div className="pointer-events-none grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+            <span data-testid="world-scale-chip" className={`${panelClass} pointer-events-auto col-span-2 justify-self-start rounded-full px-3 py-1.5 text-[12px] text-text-2`}>
+              {worldScaleChip(parcels)}
+            </span>
+            {isFly && autoTour && <div data-testid="world-ruler-slot" className="h-[32px] justify-self-start">{ruler}</div>}
+            <ControlsLegend
+              phone
+              open={legendOpen}
+              onOpenChange={setLegendOpen}
+              bindHotkey={false}
+            />
+          </div>
+        ) : (
+          <>
+            <span data-testid="world-scale-chip" className={`${panelClass} pointer-events-auto self-start rounded-full px-3 py-1.5 text-[12px] text-text-2`}>
+              {worldScaleChip(parcels)}
+            </span>
+            {isFly && autoTour && <div data-testid="world-ruler-slot" className="h-[32px] self-start">{ruler}</div>}
+            <ControlsLegend
+              phone={false}
+              open={legendOpen}
+              onOpenChange={setLegendOpen}
+              bindHotkey={false}
+            />
+          </>
+        )}
       </div>
 
       <OnboardingHint
@@ -398,15 +414,6 @@ export default function WorldHud(props: WorldHudProps) {
             ? 'W A S D move · Space up · Ctrl down · Shift faster · drag to look'
             : 'W A S D walk · Shift run · drag to look'}
         </p>
-      )}
-
-      {!phone && (
-        <ControlsLegend
-          phone={false}
-          open={legendOpen}
-          onOpenChange={setLegendOpen}
-          bindHotkey={false}
-        />
       )}
     </div>
   );
