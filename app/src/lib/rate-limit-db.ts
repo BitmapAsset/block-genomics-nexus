@@ -7,11 +7,25 @@
  * (`INSERT ... ON CONFLICT DO UPDATE`), so concurrent hits across every lambda
  * serialize on the row lock and cannot over-admit.
  *
- * FAIL-OPEN by design: this is defense-in-depth against flooding, NOT the auth
+ * WHEN THE STORE FAILS. This is defense-in-depth against flooding, NOT the auth
  * gate (challenge consume, BIP-322 verify, and ownership checks remain the real
- * gates). If the limiter table is missing or the DB errors, we ALLOW the request
- * and warn — a limiter-infra problem must never take down challenge issuance or
- * token management.
+ * gates), so a limiter-infra problem must never take the site down: the limiter
+ * never answers 5xx and never refuses everything. What it does instead:
+ *   1. A lock timeout, serialization failure or deadlock is retried once, at once.
+ *   2. If the store still fails, a bucket in SENSITIVE_RATE_LIMIT_BUCKETS (the
+ *      sign-in and challenge paths an attacker would flood while the limiter
+ *      table is down) falls back to a small in-memory fixed window per server
+ *      instance: FALLBACK_LIMIT per FALLBACK_WINDOW_MS per key, in a map capped
+ *      at FALLBACK_MAX_KEYS (oldest entry evicted first). Over it the caller
+ *      gets the same 429 + Retry-After as from the durable limiter.
+ *   3. Every other bucket (public reads, upstream budgets, sandbox quotas)
+ *      allows the request, as before.
+ * Each failure logs one structured warning with its bucket, at most one line
+ * per bucket per FALLBACK_LOG_INTERVAL_MS (with a count of the ones held back),
+ * so a database outage cannot flood the log. Keys (which carry IPs) are not logged.
+ * The limiter table shares its database with challenges and sessions, so when
+ * it is down those paths mostly fail on their own reads too; the fallback is
+ * there for the partial cases (a locked or slow limiter row, a missing table).
  */
 
 import prisma from '@/lib/prisma';
@@ -25,6 +39,131 @@ export interface RateLimitResult {
   resetAt: number;
   /** Seconds until the window resets — suitable for a `Retry-After` header. */
   retryAfterSec: number;
+  /**
+   * Set only when the durable store failed: 'fallback' = decided by the
+   * in-memory limit (limit/resetAt are the fallback's), 'open' = allowed unchecked.
+   */
+  degraded?: 'fallback' | 'open';
+}
+
+/**
+ * Buckets that get the in-memory fallback limit when the durable store fails.
+ * A bucket is the part of the key before the first ':' (enforceRateLimit keys are
+ * `${bucket}:${identity}`; the direct callers use `challenge:${ip}` and the like).
+ * Extend this list for a new sign-in or challenge path; read paths stay off it.
+ */
+export const SENSITIVE_RATE_LIMIT_BUCKETS: string[] = [
+  'challenge', // POST /api/v1/challenge
+  'session-start', // POST /api/v1/session/start
+  'session-verify', // POST /api/v1/session/verify
+  'v1-auth-verify-post', // POST /api/v1/auth/verify (wallet sign-in)
+];
+
+/** Per key, per server instance, while the durable store is failing. */
+export const FALLBACK_LIMIT = 10;
+export const FALLBACK_WINDOW_MS = 60_000;
+/** The fallback map never holds more keys than this. */
+export const FALLBACK_MAX_KEYS = 5_000;
+/** At most one store-failure log line per bucket per this many ms. */
+export const FALLBACK_LOG_INTERVAL_MS = 60_000;
+
+/** The bucket part of a limiter key: everything before the first ':'. */
+export function bucketOf(key: string): string {
+  const i = key.indexOf(':');
+  return i === -1 ? key : key.slice(0, i);
+}
+
+/** Postgres SQLSTATEs worth one immediate retry: serialization failure, deadlock, lock not available (lock_timeout). */
+const RETRYABLE_SQLSTATES = new Set(['40001', '40P01', '55P03']);
+
+/**
+ * True for a lock timeout, serialization failure or deadlock, as Prisma reports
+ * them for a raw query: the SQLSTATE in `code` or `meta.code` (P2010 raw query
+ * failures carry it there), Prisma's own P2034 (write conflict or deadlock), or
+ * the SQLSTATE / Postgres wording in the message. A pool timeout (P2024) or a
+ * dead connection is not retried: a second try would only add load.
+ */
+export function isRetryableLimiterError(e: unknown): boolean {
+  if (!e || typeof e !== 'object') return false;
+  const o = e as { code?: unknown; meta?: { code?: unknown } | null; message?: unknown };
+  if (o.code === 'P2034') return true;
+  for (const c of [o.code, o.meta?.code]) {
+    if (typeof c === 'string' && RETRYABLE_SQLSTATES.has(c)) return true;
+  }
+  const msg = typeof o.message === 'string' ? o.message : '';
+  return /\b(40001|40P01|55P03)\b|could not serialize access|deadlock detected|lock timeout/i.test(msg);
+}
+
+/** The in-memory fixed-window limiter used only while the durable store fails. */
+export interface FallbackLimiter {
+  /** Record one hit for `key` and return the post-increment count and its window start. */
+  hit(key: string, nowMs: number): { count: number; windowStart: number };
+  /** Keys currently held. */
+  size(): number;
+}
+
+export function createFallbackLimiter(opts: { maxKeys?: number } = {}): FallbackLimiter {
+  const windowMs = FALLBACK_WINDOW_MS;
+  const maxKeys = Math.max(1, opts.maxKeys ?? FALLBACK_MAX_KEYS);
+  // Map keeps insertion order; an entry is re-inserted when its window rolls,
+  // so the first key is always the one least recently opened.
+  const entries = new Map<string, { windowStart: number; count: number }>();
+  return {
+    hit(key, nowMs) {
+      const windowStart = windowStartFor(nowMs, windowMs);
+      const cur = entries.get(key);
+      if (cur && cur.windowStart === windowStart) {
+        cur.count += 1;
+        return { count: cur.count, windowStart };
+      }
+      if (cur) entries.delete(key);
+      while (entries.size >= maxKeys) {
+        const oldest = entries.keys().next().value as string;
+        entries.delete(oldest);
+      }
+      entries.set(key, { windowStart, count: 1 });
+      return { count: 1, windowStart };
+    },
+    size: () => entries.size,
+  };
+}
+
+/** One per server instance. */
+const defaultFallback = createFallbackLimiter();
+
+/** Per-bucket log throttle for store failures; buckets are code constants, so this stays small. */
+const lastLogByBucket = new Map<string, { at: number; suppressed: number }>();
+
+function logStoreFailure(
+  bucket: string,
+  mode: 'fallback' | 'open',
+  retried: boolean,
+  e: unknown,
+  now: number
+): void {
+  const last = lastLogByBucket.get(bucket);
+  if (last && now - last.at < FALLBACK_LOG_INTERVAL_MS) {
+    last.suppressed += 1;
+    return;
+  }
+  if (!last && lastLogByBucket.size >= 200) lastLogByBucket.clear();
+  lastLogByBucket.set(bucket, { at: now, suppressed: 0 });
+  console.warn(
+    '[rate-limit-db]',
+    JSON.stringify({
+      event: 'rate_limit_store_error',
+      bucket,
+      mode,
+      retried,
+      suppressedSinceLastLog: last?.suppressed ?? 0,
+      error: (e instanceof Error ? e.message : String(e)).slice(0, 300),
+    })
+  );
+}
+
+/** Tests only: forget the log throttle so each case sees its first log line. */
+export function resetRateLimitLogThrottleForTests(): void {
+  lastLogByBucket.clear();
 }
 
 /**
@@ -68,28 +207,61 @@ export const prismaRateCounter: RateCounter = {
 
 /**
  * Record one hit against `key` and decide if it is within `limit` per `windowMs`.
- * @param opts.now      Override the clock (tests).
- * @param opts.counter  Override the atomic counter seam (tests).
+ * Never throws. On a store failure see the header comment: one retry for lock /
+ * serialization errors, then the in-memory fallback for a sensitive bucket, or
+ * allow for any other bucket.
+ *
+ * @param opts.now       Override the clock (tests).
+ * @param opts.counter   Override the atomic counter seam (tests).
+ * @param opts.fallback  Override the in-memory fallback limiter (tests).
  */
 export async function rateLimitDurable(
   key: string,
   limit: number,
   windowMs: number,
-  opts: { now?: number; counter?: RateCounter } = {}
+  opts: { now?: number; counter?: RateCounter; fallback?: FallbackLimiter } = {}
 ): Promise<RateLimitResult> {
   const now = opts.now ?? Date.now();
   const counter = opts.counter ?? prismaRateCounter;
   const windowStart = windowStartFor(now, windowMs);
   const resetAt = windowStart + windowMs;
   const retryAfterSec = Math.max(1, Math.ceil((resetAt - now) / 1000));
+  let failure: unknown;
+  let retried = false;
   try {
     const count = await counter.hit(key, windowStart, windowMs);
     return { allowed: count <= limit, count, limit, resetAt, retryAfterSec };
   } catch (e: unknown) {
-    // FAIL-OPEN — a limiter-infra failure must not block legitimate traffic.
-    console.warn('[rate-limit-db] fail-open:', e instanceof Error ? e.message : String(e));
-    return { allowed: true, count: 0, limit, resetAt, retryAfterSec };
+    failure = e;
   }
+  if (isRetryableLimiterError(failure)) {
+    retried = true;
+    try {
+      const count = await counter.hit(key, windowStart, windowMs);
+      return { allowed: count <= limit, count, limit, resetAt, retryAfterSec };
+    } catch (e: unknown) {
+      failure = e;
+    }
+  }
+
+  const bucket = bucketOf(key);
+  if (!SENSITIVE_RATE_LIMIT_BUCKETS.includes(bucket)) {
+    // A read path: a limiter outage admits the request, as it always has.
+    logStoreFailure(bucket, 'open', retried, failure, now);
+    return { allowed: true, count: 0, limit, resetAt, retryAfterSec, degraded: 'open' };
+  }
+
+  logStoreFailure(bucket, 'fallback', retried, failure, now);
+  const fb = (opts.fallback ?? defaultFallback).hit(key, now);
+  const fbResetAt = fb.windowStart + FALLBACK_WINDOW_MS;
+  return {
+    allowed: fb.count <= FALLBACK_LIMIT,
+    count: fb.count,
+    limit: FALLBACK_LIMIT,
+    resetAt: fbResetAt,
+    retryAfterSec: Math.max(1, Math.ceil((fbResetAt - now) / 1000)),
+    degraded: 'fallback',
+  };
 }
 
 /** Best-effort client IP for keying. Vercel sets `x-forwarded-for`. */
