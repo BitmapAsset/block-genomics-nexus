@@ -239,7 +239,7 @@ export default function LandingHeader() {
           {/* Hamburger below xl */}
           <button
             onClick={() => setMenuOpen(!menuOpen)}
-            className="xl:hidden flex flex-col gap-[5px] p-2 rounded-lg hover:bg-bg-tertiary/50 transition-colors"
+            className="xl:hidden flex h-11 w-11 flex-col items-center justify-center gap-[5px] rounded-lg hover:bg-bg-tertiary/50 transition-colors"
             aria-label="Toggle menu"
             aria-expanded={menuOpen}
           >
