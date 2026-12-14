@@ -40,8 +40,18 @@ function deed(verdict: CanonicalDeed['verdict'], over: Partial<CanonicalDeed> = 
 
 const holder = (address: string | null, pending = false, checkedAt?: string) =>
   jest.fn(() => ({ address, pending, ...(checkedAt ? { checkedAt } : {}) }));
+// The server records the agreeing hosts beside every `chain: 'ok'` (owner-freshness.ts getOwnerAvailability), so
+// an `ok` fixture carries two of them unless a test sets its own.
+const TWO_SOURCES = ['esplora:mempool.space', 'esplora:blockstream.info'];
 const avail = (over: Record<string, unknown> = {}) =>
-  jest.fn(() => ({ chain: 'unchecked', checkedAt: null, lastVerifiedAt: null, unavailableSince: null, ...over }));
+  jest.fn(() => ({
+    chain: 'unchecked',
+    checkedAt: null,
+    lastVerifiedAt: null,
+    unavailableSince: null,
+    ...(over.chain === 'ok' && !('sources' in over) ? { sources: TWO_SOURCES } : {}),
+    ...over,
+  }));
 
 function owned(d: CanonicalDeed, h = holder(null), a = avail(), rec: { ownerAddress: string | null; inscriptionId: string | null } = record) {
   if (!resolveDeedOwnership) throw new Error('resolveDeedOwnership is missing');
@@ -288,7 +298,9 @@ describe('the chip dates the holder it shows', () => {
     expect(s.badge).toBe('Verified on Bitcoin · 4 min ago');
   });
 
-  it('a failure older than the cached holder leaves the chip green, dated by the holder', () => {
+  // Review 2026-12-14 finding 3b: a holder carried past a failed check has no agreeing sources of its own,
+  // so it is no longer green; it reads as the last verified holder (neutral), dated by the holder.
+  it('a failure older than the cached holder leaves the chip neutral, dated by the holder', () => {
     const s = deedStatus(
       owned(
         deed('canonical'),
@@ -297,8 +309,8 @@ describe('the chip dates the holder it shows', () => {
       ),
       NOW,
     );
-    expect(s.tone).toBe('verified');
-    expect(s.badge).toBe('Verified on Bitcoin · 1 min ago');
+    expect(s.tone).toBe('neutral');
+    expect(s.badge).toBe('Last verified 1 min ago');
   });
 
   it('a cached holder with no time on it is never green while the latest check failed', () => {

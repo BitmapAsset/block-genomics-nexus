@@ -81,6 +81,13 @@ const verifiedOwnership = {
   inSync: true,
   indeterminate: false,
   checkPending: false,
+  // resolveDeedOwnership always sets availability beside a canonical holder; chain ok carries its two hosts.
+  availability: {
+    chain: 'ok',
+    unavailableSince: null,
+    lastVerifiedAt: new Date(NOW - 4 * 60_000).toISOString(),
+    sources: ['esplora:mempool.space', 'esplora:blockstream.info'],
+  },
   deed: { verdict: 'canonical', canonicalId: STORED, checkedAt: new Date(NOW - 4 * 60_000).toISOString(), unreachableSince: null },
 };
 
