@@ -72,7 +72,11 @@ function retryAfterSeconds(res: Response): number | null {
   }
 }
 
+/** Shown instead of Knock while the server cannot sign visits (no attestation key yet). */
+export const KNOCKING_UNAVAILABLE_LINE = 'Doors are being set up. Knocking is not available right now.';
+
 function errorText(res: Response, body: Envelope<unknown> | null): string {
+  if (body?.code === 'attestation_unavailable') return KNOCKING_UNAVAILABLE_LINE;
   if (res.status === 429) {
     const s = retryAfterSeconds(res);
     return s ? `Too many tries in a short time. Wait ${s} seconds and try again.` : 'Too many tries in a short time. Wait a moment and try again.';
@@ -90,7 +94,7 @@ const UNREADABLE = "The server's answer could not be read. The door did not chan
 // ── List ──────────────────────────────────────────────────────────────────
 
 export type DoorListResult =
-  | { kind: 'ok'; doors: PublicDoor[] }
+  | { kind: 'ok'; doors: PublicDoor[]; knockingAvailable: boolean }
   | { kind: 'disabled' }
   | { kind: 'error'; message: string };
 
@@ -106,7 +110,8 @@ export async function listDoors(height: number): Promise<DoorListResult> {
   if (!res.ok || !body?.success || !body.data) return { kind: 'error', message: errorText(res, body) };
   if (body.data.enabled !== true) return { kind: 'disabled' };
   const doors = Array.isArray(body.data.doors) ? body.data.doors.filter((d) => typeof d?.id === 'string') : [];
-  return { kind: 'ok', doors };
+  // Only an explicit false turns knocking off; the field is set by every server that has it.
+  return { kind: 'ok', doors, knockingAvailable: (body.data as { knockingAvailable?: unknown }).knockingAvailable !== false };
 }
 
 // ── Knock: challenge, signature, open ─────────────────────────────────────

@@ -31,6 +31,15 @@ import { buildPassMessage } from '@/lib/doors/crypto';
 import { verifiedBip322Signature, verifyBip322 } from '@/lib/bip322';
 import { verifyBip322Signature } from '@/lib/bip322-verify';
 import { makeWallet, sign, type SimWallet } from '../helpers/wallet-sim';
+import { TEST_ATTESTATION_SEED_HEX } from '../app/doors-ui-fixtures';
+
+// Round 8: visits need the attestation key (a made-up test seed, never a real key).
+beforeAll(() => {
+  process.env.BG_DOOR_ATTESTATION_KEY = TEST_ATTESTATION_SEED_HEX;
+});
+afterAll(() => {
+  delete process.env.BG_DOOR_ATTESTATION_KEY;
+});
 
 const HEIGHT = 720143;
 const DOOR_ID = 'door_sig_test_1';

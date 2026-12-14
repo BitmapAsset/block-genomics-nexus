@@ -102,11 +102,38 @@ function getDoorAttestationKey(): SystemKey | null {
     cachedAttestationRaw = raw;
     cachedAttestationKey = parseDoorAttestationKey(raw);
     if (raw && !cachedAttestationKey) {
-      console.warn('[doors] BG_DOOR_ATTESTATION_KEY is set but invalid; logging without serverSig');
+      // Never print the value: it is (meant to be) a private seed.
+      console.warn('[doors] BG_DOOR_ATTESTATION_KEY is set but invalid; knocks are refused until it is fixed');
     }
   }
   return cachedAttestationKey;
 }
+
+/**
+ * The public half of the door attestation key (kid and 32-byte public key), or
+ * null when none is configured. Never the seed. For /.well-known/door-keys.json.
+ */
+export function doorAttestationPublicKey(): { kid: string; publicKey: Uint8Array } | null {
+  const key = getDoorAttestationKey();
+  return key ? { kid: key.kid, publicKey: key.publicKey } : null;
+}
+
+/**
+ * Knocking needs the attestation key: every `DoorVisitLog` row is server-signed
+ * when it is written, and the log is append-only, so a row written without a
+ * signature could never be signed later. Without a valid key the challenge and
+ * open steps refuse with 503 `attestation_unavailable`.
+ */
+export function isDoorKnockingAvailable(): boolean {
+  return getDoorAttestationKey() !== null;
+}
+
+export const ATTESTATION_UNAVAILABLE = {
+  ok: false as const,
+  status: 503,
+  error: 'Door visits cannot be server-signed right now, so knocking is unavailable',
+  code: 'attestation_unavailable',
+};
 
 // ── Typed Prisma slice (compiles cleanly before and after prisma generate) ─
 
@@ -378,7 +405,7 @@ const PUBLIC_DOOR_SELECT = {
 export async function listPublicDoors(
   blockHeight: number,
   db: DoorDb = defaultDb()
-): Promise<ServiceResult<{ enabled: true; doors: PublicDoor[] }>> {
+): Promise<ServiceResult<{ enabled: true; knockingAvailable: boolean; doors: PublicDoor[] }>> {
   try {
     const rows = await db.parcelDoor.findMany({
       where: { blockHeight },
@@ -389,7 +416,7 @@ export async function listPublicDoors(
     return {
       ok: true,
       status: 200,
-      data: { enabled: true, doors: rows.map(toPublicDoor) },
+      data: { enabled: true, knockingAvailable: isDoorKnockingAvailable(), doors: rows.map(toPublicDoor) },
     };
   } catch (err) {
     console.error('[doors] listPublicDoors failed:', err instanceof Error ? err.message : err);
@@ -601,6 +628,8 @@ export async function issueDoorChallenge(
   db: DoorDb = defaultDb()
 ): Promise<ServiceResult<DoorChallengeData>> {
   const { blockHeight, doorId, visitorAddress } = input;
+  // A challenge that can never be opened is a dead end: refuse it while visits cannot be signed.
+  if (!isDoorKnockingAvailable()) return { ...ATTESTATION_UNAVAILABLE };
   if (!isValidDoorAddress(visitorAddress)) {
     return { ok: false, status: 400, error: 'Valid Bitcoin visitorAddress is required' };
   }
@@ -714,6 +743,12 @@ export async function openDoor(
 ): Promise<ServiceResult<OpenDoorSuccessData>> {
   const { blockHeight, doorId, body } = input;
   const nowMs = input.nowMs ?? Date.now();
+
+  // 0. No attestation key, no visit: refused before the challenge is consumed and before any
+  //    ownership lookup, so the visitor's signed knock stays usable once the key is set.
+  //    The key read here is the one that signs this visit's row (step 7).
+  const attestationKey = getDoorAttestationKey();
+  if (!attestationKey) return { ...ATTESTATION_UNAVAILABLE };
 
   const rawVisitor = body.visitorAddress;
   if (!isValidDoorAddress(rawVisitor)) {
@@ -920,7 +955,6 @@ export async function openDoor(
   // 7. Single Prisma transaction: lock the ParcelDoor row (`FOR UPDATE`), read
   //    the last `seq`/`entryHash`, append the `DoorVisitLog` row, and commit
   //    BEFORE ever returning `open: true`.
-  const attestationKey = getDoorAttestationKey();
   let receipt: DoorReceipt;
   try {
     receipt = await db.$transaction(
@@ -961,8 +995,9 @@ export async function openDoor(
         };
 
         const entryHash = computeDoorLogEntryHash(hashedFields);
-        const serverSig = attestationKey ? signDoorAttestation(attestationKey.seed, entryHash) : null;
-        const serverKid = attestationKey ? attestationKey.kid : null;
+        // Always signed: step 0 refused the visit when there is no key.
+        const serverSig = signDoorAttestation(attestationKey.seed, entryHash);
+        const serverKid = attestationKey.kid;
 
         await tx.doorVisitLog.create({
           data: {

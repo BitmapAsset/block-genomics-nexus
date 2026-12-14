@@ -210,6 +210,7 @@ import { POST as postChallenge } from '@/app/api/v1/blocks/[height]/doors/[doorI
 import { POST as postOpen } from '@/app/api/v1/blocks/[height]/doors/[doorId]/open/route';
 import { GET as getLog } from '@/app/api/v1/blocks/[height]/doors/[doorId]/log/route';
 import { buildKnockMessage, buildPassMessage } from '@/lib/doors/crypto';
+import { TEST_ATTESTATION_SEED_HEX } from '../app/doors-ui-fixtures';
 import type { SignedDoorPass } from '@/lib/doors/types';
 
 const mockPrisma = prisma as any;
@@ -280,7 +281,8 @@ async function requestKnock(doorId: string, visitorAddress: string): Promise<str
 
 beforeEach(() => {
   process.env.BG_DOOR_ENABLED = 'true';
-  delete process.env.BG_DOOR_ATTESTATION_KEY;
+  // Round 8: knocking needs the attestation key; a made-up test seed (never a real key).
+  process.env.BG_DOOR_ATTESTATION_KEY = TEST_ATTESTATION_SEED_HEX;
 
   mockPrisma.__reset();
   currentLiveOwner = FAKE_OWNER;

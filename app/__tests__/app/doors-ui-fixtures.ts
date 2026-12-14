@@ -11,7 +11,14 @@
  * Addresses are the made-up ones of __tests__/doors/.
  */
 
-import { buildKnockMessage, computeDoorLogEntryHash, normalizeAddress, verifyDoorLogChain } from '@/lib/doors/crypto';
+import {
+  buildKnockMessage,
+  computeDoorLogEntryHash,
+  normalizeAddress,
+  parseDoorAttestationKey,
+  signDoorAttestation,
+  verifyDoorLogChain,
+} from '@/lib/doors/crypto';
 import {
   DOOR_CHALLENGE_PURPOSE,
   DOOR_GENESIS_PREV_HASH,
@@ -42,6 +49,19 @@ export const DENY_REASON = 'Visitor is not authorized for this door';
 /** The real gateDenialResponse body for a session that does not hold the block (ownership-gate.ts). */
 export const GATE_DENIAL = { status: 403, error: 'Not authorized for this block', code: 'ownership_lost' } as const;
 
+/**
+ * A made-up door attestation seed for tests only (64 hex chars, the format parseDoorAttestationKey reads). It signs
+ * nothing outside the test suite and must never be used as a real key.
+ */
+export const TEST_ATTESTATION_SEED_HEX = '3c9e17a2d84b60f5e1c7392ab4d6058f7e21c9b3a65d0f48c2e19b7a3d5f6082';
+
+/** The rows as the server writes them since round 8: each signed over its entryHash with the attestation key. */
+export function signRows(rows: DoorVisitLogEntry[], seedHex = TEST_ATTESTATION_SEED_HEX): DoorVisitLogEntry[] {
+  const key = parseDoorAttestationKey(seedHex);
+  if (!key) throw new Error('bad test seed');
+  return rows.map((r) => ({ ...r, serverSig: signDoorAttestation(key.seed, r.entryHash), serverKid: key.kid }));
+}
+
 /** A 64-hex nonce, as `issueDoorChallenge` makes (crypto.randomBytes(32)). */
 export const nonceFor = (n: number) => n.toString(16).padStart(64, '0');
 
@@ -69,8 +89,8 @@ export function doorRecord(over: Partial<ParcelDoorRecord> = {}): ParcelDoorReco
 }
 
 /** GET /doors data (listPublicDoors). */
-export function listData(records: ParcelDoorRecord[]): OkData<typeof listPublicDoors> {
-  return { enabled: true, doors: records.map(toPublicDoor) };
+export function listData(records: ParcelDoorRecord[], knockingAvailable = true): OkData<typeof listPublicDoors> {
+  return { enabled: true, knockingAvailable, doors: records.map(toPublicDoor) };
 }
 
 /** POST /doors data (createParcelDoor): `{ door: OwnerDoor }`. */

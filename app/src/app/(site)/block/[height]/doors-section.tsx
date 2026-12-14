@@ -15,6 +15,7 @@ import {
   logTime,
   shortAddress,
   startBlockSession,
+  KNOCKING_UNAVAILABLE_LINE,
   type DoorListResult,
   type KnockPhase,
   type KnockResult,
@@ -239,6 +240,7 @@ export default function DoorsSection({ height, owner }: { height: number; owner:
                 height={height}
                 door={door}
                 token={token}
+                knockingAvailable={list.kind === 'ok' ? list.knockingAvailable : true}
                 onDisabled={() => setDisabled(true)}
                 onUnauthorized={sessionLost}
               />
@@ -366,12 +368,15 @@ function DoorCard({
   height,
   door,
   token,
+  knockingAvailable,
   onDisabled,
   onUnauthorized,
 }: {
   height: number;
   door: PublicDoor;
   token: string | null;
+  /** False while the server cannot sign visits (no attestation key): no Knock, a plain note instead. */
+  knockingAvailable: boolean;
   onDisabled: () => void;
   onUnauthorized: (message: string) => void;
 }) {
@@ -447,7 +452,13 @@ function DoorCard({
         </div>
       </div>
 
-      {!closed && (
+      {!closed && !knockingAvailable && (
+        <p className="mt-4 text-[14px] text-text-2" data-testid="door-knocking-unavailable">
+          {KNOCKING_UNAVAILABLE_LINE}
+        </p>
+      )}
+
+      {!closed && knockingAvailable && (
         <div className="mt-4">
           {open && wallet.isConnected && wallet.walletAddress ? (
             // Open for this wallet: no second "Knock". Close only resets this page's view; the server keeps no open state.
@@ -544,6 +555,8 @@ function KnockAnswer({ result, doorLabel }: { result: KnockResult; doorLabel: st
             visitorSignature: result.signature,
             entryHash: r.entryHash,
             prevHash: r.prevHash,
+            serverSig: r.serverSig,
+            serverKid: r.serverKid,
           }}
         />
       </div>
@@ -572,7 +585,11 @@ function KnockAnswer({ result, doorLabel }: { result: KnockResult; doorLabel: st
 type RowEntry = Pick<
   DoorVisitLogEntry,
   'occurredAt' | 'visitorAddress' | 'decision' | 'seq' | 'knockMessage' | 'visitorSignature' | 'entryHash' | 'prevHash'
->;
+> &
+  Partial<Pick<DoorVisitLogEntry, 'serverSig' | 'serverKid'>>;
+
+/** Where a stranger fetches the key that checks a row's server signature. */
+export const DOOR_KEYS_PATH = '/.well-known/door-keys.json';
 
 function LogRow({ entry, doorLabel }: { entry: RowEntry; doorLabel: string }) {
   const opened = entry.decision === 'allow';
@@ -584,6 +601,11 @@ function LogRow({ entry, doorLabel }: { entry: RowEntry; doorLabel: string }) {
         <span className="font-mono">{shortAddress(entry.visitorAddress)}</span>
         <span className={opened ? 'text-ok-text' : 'text-text-1'}>{opened ? 'opened' : 'refused'}</span>
       </p>
+      {entry.serverSig && entry.serverKid && (
+        <p className="mt-1 text-[12.5px] text-text-2" data-testid="door-log-server-signed">
+          Signed by the server (key {entry.serverKid})
+        </p>
+      )}
       <details className="mt-1">
         {/* display: list-item keeps the native disclosure triangle; py-3 + leading-5 = 44 px. */}
         <summary className={`cursor-pointer rounded-md py-3 text-[13.5px] leading-5 text-accent-cyan ${focusRing}`} data-testid="door-log-summary">
@@ -617,6 +639,9 @@ function LogRow({ entry, doorLabel }: { entry: RowEntry; doorLabel: string }) {
           <p className="break-all">
             Each entry also carries the fingerprint of the one before it ({String(entry.prevHash ?? '').slice(0, 18)}…), so an edited or
             removed entry breaks the chain. This entry: {String(entry.entryHash ?? '').slice(0, 18)}…
+          </p>
+          <p className="break-all" data-testid="door-log-keys-line">
+            The server&apos;s public key that checks its signature on each entry is published at {DOOR_KEYS_PATH}.
           </p>
         </div>
       </details>

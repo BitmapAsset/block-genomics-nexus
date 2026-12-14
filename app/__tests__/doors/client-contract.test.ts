@@ -146,6 +146,8 @@ import { createDoor, fetchDoorLog, knock, listDoors } from '@/lib/doors/client';
 import { parseKnockMessage } from '@/lib/doors/crypto';
 import {
   DENY_REASON,
+  TEST_ATTESTATION_SEED_HEX,
+  signRows,
   FAKE_OWNER,
   FAKE_STRANGER,
   GATE_DENIAL,
@@ -201,7 +203,8 @@ const signValid = async () => `VALID_SIG_${++sigCounter}`;
 
 beforeEach(() => {
   process.env.BG_DOOR_ENABLED = 'true';
-  delete process.env.BG_DOOR_ATTESTATION_KEY;
+  // Round 8: knocking needs the attestation key; a made-up test seed (never a real key).
+  process.env.BG_DOOR_ATTESTATION_KEY = TEST_ATTESTATION_SEED_HEX;
   (prisma as any).__reset();
   jest.clearAllMocks();
   global.fetch = jest.fn(routeFetch) as unknown as typeof fetch;
@@ -239,7 +242,11 @@ describe('client ↔ real door routes', () => {
     expect(r.door.parcelTxIndex).toBe(3);
     expect(r.door).not.toHaveProperty('allowList');
     const list = await listDoors(HEIGHT);
-    expect(list).toEqual({ kind: 'ok', doors: [expect.objectContaining({ id: 'door_mock_1', label: 'Front gate', locked: true })] });
+    expect(list).toEqual({
+      kind: 'ok',
+      knockingAvailable: true,
+      doors: [expect.objectContaining({ id: 'door_mock_1', label: 'Front gate', locked: true })],
+    });
   });
 
   it('R2-4 createDoor without a valid session: unauthorized with the server message', async () => {
@@ -442,5 +449,172 @@ describe('R3-N3 the fixtures match the real routes', () => {
     expect(openData(entry).authMethod).toBe(real.authMethod);
     expect(openData({ ...entry, authMethod: 'allowlist' }).authMethod).toBe('allowlist');
     expect(openData({ ...entry, authMethod: 'owner_pass' }).authMethod).toBe('owner_pass');
+  });
+});
+
+// ── Round 8: the attestation key is required for every visit ─────────────────
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const nodeCrypto = require('node:crypto') as typeof import('node:crypto');
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { GET: doorKeysGet } = require('@/app/.well-known/door-keys.json/route') as { GET: () => Response };
+
+const KEY_CASES: Array<[string, string | undefined]> = [
+  ['unset', undefined],
+  ['invalid', 'not-a-door-key'],
+];
+
+function setKey(v: string | undefined) {
+  if (v === undefined) delete process.env.BG_DOOR_ATTESTATION_KEY;
+  else process.env.BG_DOOR_ATTESTATION_KEY = v;
+}
+
+async function post(path: string, body: Record<string, unknown>) {
+  const res = await routeFetch(path, { method: 'POST', body: JSON.stringify(body) });
+  return { status: res.status, body: await res.json() };
+}
+
+const doorBase = () => `/api/v1/blocks/${HEIGHT}/doors/${doorRecord().id}`;
+
+describe('R8 attestation key required', () => {
+  it.each(KEY_CASES)('key %s: POST challenge is 503 attestation_unavailable', async (_name, value) => {
+    seedFixtureLog([]);
+    setKey(value);
+    const res = await post(`${doorBase()}/challenge`, { visitorAddress: FAKE_OWNER });
+    expect(res.status).toBe(503);
+    expect(res.body).toMatchObject({ success: false, code: 'attestation_unavailable' });
+    expect((prisma as any).__state.challenges).toHaveLength(0);
+  });
+
+  it.each(KEY_CASES)(
+    'key %s: POST open is 503 before the challenge is consumed or any ownership lookup, and the same knock opens once the key is back',
+    async (_name, value) => {
+      seedFixtureLog([]);
+      const ch = await post(`${doorBase()}/challenge`, { visitorAddress: FAKE_OWNER });
+      expect(ch.status).toBe(200);
+      const knockBody = { visitorAddress: FAKE_OWNER, knockMessage: ch.body.data.knockMessage, visitorSignature: 'VALID_SIG_r8' };
+      setKey(value);
+      mockRequireLiveBlockOwner.mockClear();
+      const refused = await post(`${doorBase()}/open`, knockBody);
+      expect(refused.status).toBe(503);
+      expect(refused.body).toMatchObject({ success: false, code: 'attestation_unavailable' });
+      const state = (prisma as any).__state;
+      expect(state.challenges).toHaveLength(1);
+      expect(state.challenges[0].consumedAt).toBeNull();
+      expect(state.logs).toHaveLength(0);
+      expect(mockRequireLiveBlockOwner).not.toHaveBeenCalled();
+
+      setKey(TEST_ATTESTATION_SEED_HEX);
+      const opened = await post(`${doorBase()}/open`, knockBody);
+      expect(opened.status).toBe(200);
+      expect(state.logs).toHaveLength(1);
+    },
+  );
+
+  it('key valid: challenge and open succeed, and every row written carries serverSig and serverKid', async () => {
+    seedFixtureLog([]);
+    for (const who of [FAKE_OWNER, FAKE_STRANGER]) {
+      const ch = await post(`${doorBase()}/challenge`, { visitorAddress: who });
+      expect(ch.status).toBe(200);
+      const res = await post(`${doorBase()}/open`, { visitorAddress: who, knockMessage: ch.body.data.knockMessage, visitorSignature: `VALID_SIG_${who.slice(-1)}` });
+      expect([200, 403]).toContain(res.status);
+    }
+    const logs = (prisma as any).__state.logs;
+    expect(logs).toHaveLength(2);
+    for (const row of logs) {
+      expect(typeof row.serverSig).toBe('string');
+      expect(row.serverSig.length).toBeGreaterThan(0);
+      expect(row.serverKid).toMatch(/^bg-sys-[0-9a-f]{16}$/);
+    }
+  });
+
+  it('the door list says whether knocking is available; create and the owner log stay up without the key', async () => {
+    seedFixtureLog(visitLog(2));
+    setKey(undefined);
+    const list = await listDoors(HEIGHT);
+    expect(list).toMatchObject({ kind: 'ok', knockingAvailable: false });
+    expect(await createDoor({ height: HEIGHT, token: TOKEN, parcelTxIndex: 9, label: 'Side' })).toMatchObject({ kind: 'ok' });
+    expect(await fetchDoorLog({ height: HEIGHT, doorId: doorRecord().id, token: TOKEN })).toMatchObject({ kind: 'ok' });
+    setKey(TEST_ATTESTATION_SEED_HEX);
+    expect(await listDoors(HEIGHT)).toMatchObject({ kind: 'ok', knockingAvailable: true });
+    // The public projection stays closed: no key material in the list answer.
+    const raw = await (await routeFetch(`/api/v1/blocks/${HEIGHT}/doors`)).json();
+    expect(Object.keys(raw.data).sort()).toEqual(['doors', 'enabled', 'knockingAvailable']);
+  });
+
+  it('flag off wins over the key check: doors_disabled on challenge and open, enabled:false on the list', async () => {
+    seedFixtureLog([]);
+    delete process.env.BG_DOOR_ENABLED;
+    setKey(undefined);
+    expect((await post(`${doorBase()}/challenge`, { visitorAddress: FAKE_OWNER })).body).toMatchObject({ code: 'doors_disabled' });
+    expect((await post(`${doorBase()}/open`, { visitorAddress: FAKE_OWNER, knockMessage: 'x', visitorSignature: 'y' })).body).toMatchObject({
+      code: 'doors_disabled',
+    });
+    expect(await listDoors(HEIGHT)).toEqual({ kind: 'disabled' });
+  });
+});
+
+describe('R8 /.well-known/door-keys.json', () => {
+  const seedWindows = () => {
+    const seed = Buffer.from(TEST_ATTESTATION_SEED_HEX, 'hex');
+    const encodings = [seed.toString('hex'), seed.toString('hex').toUpperCase(), seed.toString('base64'), seed.toString('base64url')];
+    const out: string[] = [];
+    for (const e of encodings) for (let i = 0; i + 12 <= e.length; i++) out.push(e.slice(i, i + 12));
+    return out;
+  };
+
+  it('no key: empty lists with 200 and a short public cache', async () => {
+    setKey(undefined);
+    const res = doorKeysGet();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ keys: [], retired: [] });
+    expect(res.headers.get('Cache-Control')).toBe('public, max-age=60, s-maxage=60');
+  });
+
+  it('a key: kid, alg, public key and status only; no 12-character piece of the seed in hex, HEX, base64 or base64url', async () => {
+    const res = doorKeysGet();
+    const text = await res.text();
+    const body = JSON.parse(text);
+    expect(body.retired).toEqual([]);
+    expect(body.keys).toHaveLength(1);
+    expect(Object.keys(body.keys[0]).sort()).toEqual(['alg', 'kid', 'publicKey', 'status']);
+    expect(body.keys[0]).toMatchObject({ alg: 'ed25519', status: 'active' });
+    expect(Buffer.from(body.keys[0].publicKey, 'base64')).toHaveLength(32);
+    for (const w of seedWindows()) expect(text).not.toContain(w);
+  });
+
+  it('no log line or error carries the seed (invalid key warning, a signed visit, a refused visit)', async () => {
+    const spies = (['log', 'warn', 'error', 'info'] as const).map((m) => jest.spyOn(console, m).mockImplementation(() => undefined));
+    seedFixtureLog([]);
+    setKey('zz' + TEST_ATTESTATION_SEED_HEX.slice(2)); // invalid hex, set: logs the invalid-key warning
+    await post(`${doorBase()}/challenge`, { visitorAddress: FAKE_OWNER });
+    setKey(TEST_ATTESTATION_SEED_HEX);
+    const ch = await post(`${doorBase()}/challenge`, { visitorAddress: FAKE_OWNER });
+    await post(`${doorBase()}/open`, { visitorAddress: FAKE_OWNER, knockMessage: ch.body.data.knockMessage, visitorSignature: 'VALID_SIG_log' });
+    const printed = spies.flatMap((s) => s.mock.calls.map((c) => c.map((a) => (a instanceof Error ? `${a.message} ${a.stack}` : String(a))).join(' ')));
+    expect(printed.some((p) => p.includes('BG_DOOR_ATTESTATION_KEY is set but invalid'))).toBe(true);
+    for (const w of seedWindows()) for (const p of printed) expect(p).not.toContain(w);
+    spies.forEach((s) => s.mockRestore());
+  });
+
+  it('a stranger can check a row: verify serverSig over entryHash with the published key (node:crypto, Ed25519)', async () => {
+    seedFixtureLog([]);
+    const ch = await post(`${doorBase()}/challenge`, { visitorAddress: FAKE_OWNER });
+    const opened = await post(`${doorBase()}/open`, { visitorAddress: FAKE_OWNER, knockMessage: ch.body.data.knockMessage, visitorSignature: 'VALID_SIG_v' });
+    expect(opened.status).toBe(200);
+    const row = (prisma as any).__state.logs[0];
+    const keysFile = await doorKeysGet().json();
+    const published = keysFile.keys.find((k: { kid: string }) => k.kid === row.serverKid);
+    expect(published).toBeDefined();
+    const publicKey = nodeCrypto.createPublicKey({
+      key: { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(published.publicKey, 'base64').toString('base64url') },
+      format: 'jwk',
+    });
+    const check = (hash: string) => nodeCrypto.verify(null, Buffer.from(hash, 'utf8'), publicKey, Buffer.from(row.serverSig, 'base64'));
+    expect(check(row.entryHash)).toBe(true);
+    expect(check(row.entryHash.replace(/.$/, (c: string) => (c === '0' ? '1' : '0')))).toBe(false);
+    // The receipt the visitor got carries the same signature and kid.
+    expect(opened.body.data.receipt).toMatchObject({ serverSig: row.serverSig, serverKid: row.serverKid, entryHash: row.entryHash });
+    // And the fixtures sign the same way the server does.
+    expect(signRows([{ ...row, occurredAt: row.occurredAt.toISOString() }])[0].serverSig).toBe(row.serverSig);
   });
 });

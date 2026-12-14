@@ -44,6 +44,7 @@ import {
   ok,
   openData,
   visitLog,
+  signRows,
   type Reply,
 } from './doors-ui-fixtures';
 
@@ -319,5 +320,58 @@ describe('R4-F1 the client chain check and its wording at the edges (NEON-REVIEW
   it('R4-F1d a lone row #2: "The newest visit" (singular)', async () => {
     const line = await ownerSees(visitLog(2), (logs) => logs.filter((e) => e.seq === 2));
     expect(line.textContent).toBe('The newest visit; its chain link checks out');
+  });
+});
+
+describe('R8 the UI while visits cannot be server-signed, and the server signature on log rows', () => {
+  it('R8-a the list says knocking is unavailable: the plain note, no Knock and no connect button', async () => {
+    as(FAKE_STRANGER);
+    net.on('GET', listPath(), ok(listData([doorRecord()], false)));
+    render(<DoorsSection height={HEIGHT} owner={OWNER} />);
+    const card = await screen.findByTestId('door-card');
+    expect(screen.getByTestId('door-knocking-unavailable').textContent).toBe('Doors are being set up. Knocking is not available right now.');
+    expect(card.querySelector('[data-testid="door-knock"]')).toBeNull();
+    expect(card.querySelector('[data-testid="door-connect"]')).toBeNull();
+    expect(net.calls.some((c) => c.url.includes('/challenge'))).toBe(false);
+  });
+
+  it('R8-b knocking available: the Knock button, no note', async () => {
+    as(FAKE_STRANGER);
+    net.on('GET', listPath(), ok(listData([doorRecord()], true)));
+    render(<DoorsSection height={HEIGHT} owner={OWNER} />);
+    expect(await screen.findByRole('button', { name: 'Knock on Front gate' })).toBeTruthy();
+    expect(screen.queryByTestId('door-knocking-unavailable')).toBeNull();
+  });
+
+  it('R8-c a 503 attestation_unavailable answer to a knock shows the same plain line', async () => {
+    as(FAKE_STRANGER);
+    net.on('GET', listPath(), ok(listData([doorRecord()])));
+    net.on('POST', doorPath('challenge'), fail(503, 'Door visits cannot be server-signed right now, so knocking is unavailable', 'attestation_unavailable'));
+    render(<DoorsSection height={HEIGHT} owner={OWNER} />);
+    fireEvent.click(await screen.findByTestId('door-knock'));
+    expect((await screen.findByTestId('door-answer')).textContent).toBe('Doors are being set up. Knocking is not available right now.');
+  });
+
+  it('R8-d a signed log row says "Signed by the server (key …)" (not green); an unsigned one does not; the disclosure names the keys file', async () => {
+    const signed = signRows(visitLog(2));
+    const rows = [signed[0], { ...signed[1], serverSig: null, serverKid: null }];
+    as(FAKE_OWNER);
+    net.on('GET', listPath(), ok(listData([doorRecord()])));
+    net.on('POST', '/api/v1/session/start', ok({ message: 'session message' }));
+    net.on('POST', '/api/v1/session/verify', ok({ token: TOKEN, verifiedBlocks: [HEIGHT] }));
+    net.on('GET', /\/log/, logRoute(() => rows));
+    render(<DoorsSection height={HEIGHT} owner={OWNER} />);
+    fireEvent.click(await screen.findByTestId('doors-verify'));
+    const logRows = await waitFor(() => {
+      const r = screen.getAllByTestId('door-log-row');
+      expect(r).toHaveLength(2);
+      return r;
+    });
+    // Newest first: #2 (unsigned here), then #1 (signed).
+    expect(logRows[0].querySelector('[data-testid="door-log-server-signed"]')).toBeNull();
+    const line = logRows[1].querySelector('[data-testid="door-log-server-signed"]')!;
+    expect(line.textContent).toBe(`Signed by the server (key ${signed[0].serverKid})`);
+    expect(line.className).not.toMatch(/ok|success|green/);
+    expect(logRows[1].querySelector('[data-testid="door-log-keys-line"]')!.textContent).toContain('/.well-known/door-keys.json');
   });
 });
