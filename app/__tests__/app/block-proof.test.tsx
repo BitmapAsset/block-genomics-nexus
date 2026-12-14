@@ -26,6 +26,8 @@ jest.mock('next/navigation', () => ({
 }));
 
 import { createHash } from 'crypto';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, fireEvent, render } from '@testing-library/react';
 import ProofPage, { generateMetadata } from '@/app/(site)/block/[height]/proof/page';
@@ -357,6 +359,58 @@ describe('proof page rows and labels', () => {
     expect(count(html, 'data-primary=""')).toBe(1);
     expect(html).toContain('What this page cannot prove');
     expect(html).not.toMatch(/trustless|unhackable|verified forever|whitepaper/i);
+  });
+});
+
+// Integration browser check 2026-12-14 (D1): at 360 px the holder note's 64-hex txid widened the page to 520 px.
+describe('long tokens wrap inside their box', () => {
+  const WRAP = '[overflow-wrap:anywhere]';
+  const parse = (html: string) => new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  const classOf = (el: Element) => el.getAttribute('class') ?? '';
+
+  it('every text element in the proof view and the disclosure has a break rule (source)', () => {
+    const dir = join(process.cwd(), 'src/app/(site)/block/[height]/proof');
+    for (const file of ['proof-view.tsx', 'check-it.tsx']) {
+      const src = readFileSync(join(dir, file), 'utf8');
+      const tags = Array.from(src.matchAll(/<(p|h1|h2|dd|ul|code)\b[^>]*?className="([^"]*)"/g));
+      expect(tags.length).toBeGreaterThan(0);
+      for (const [, tag, cls] of tags) {
+        expect(`${file} <${tag}> ${cls}`).toMatch(/break-all|\[overflow-wrap:anywhere\]/);
+      }
+    }
+  });
+
+  it.each(STATES)('%s: every title, detail, note, value, command and output carries a wrapping class', (_n, make) => {
+    const doc = parse(view(make()).html);
+    const prose = doc.querySelectorAll('[data-testid="proof-title"], [data-testid="proof-detail"], [data-testid="check-note"]');
+    expect(prose.length).toBeGreaterThan(0);
+    prose.forEach((el) => expect(classOf(el)).toContain(WRAP));
+    doc.querySelectorAll('[data-testid="proof-value"], [data-testid="check-expect"], code[data-command]').forEach((el) =>
+      expect(classOf(el)).toContain('break-all'),
+    );
+  });
+
+  it('the longest real values (64-hex txid, 62-char bech32m address) sit in wrapping boxes', () => {
+    const LONG = `bc1p${'q'.repeat(58)}`; // made-up 62-character bech32m shape
+    expect(LONG).toHaveLength(62);
+    expect(isBitcoinAddress(LONG)).toBe(true);
+    const txid = 'cd'.repeat(32);
+    const doc = parse(
+      view(pageData(owned({ record: LONG, holder: LONG, lastVerifiedOwner: LONG, satpoint: `${txid}:1:0` }))).html,
+    );
+    const holder = doc.querySelector('[data-testid="proof-row-holder"]') as Element;
+    const note = holder.querySelector('[data-testid="check-note"]') as Element;
+    expect(note.textContent).toContain(`${txid}:1`);
+    expect(classOf(note)).toContain(WRAP);
+    const value = holder.querySelector('[data-testid="proof-value"]') as Element;
+    expect(value.textContent).toBe(LONG);
+    expect(classOf(value)).toContain('break-all');
+    const commands = Array.from(holder.querySelectorAll('code[data-command]'));
+    expect(commands.some((c) => (c.textContent ?? '').includes(LONG))).toBe(true);
+    commands.forEach((c) => expect(classOf(c)).toContain('break-all'));
+    const record = doc.querySelector('[data-testid="proof-row-record"] [data-testid="proof-value"]') as Element;
+    expect(record.textContent).toBe(LONG);
+    expect(classOf(record)).toContain('break-all');
   });
 });
 
