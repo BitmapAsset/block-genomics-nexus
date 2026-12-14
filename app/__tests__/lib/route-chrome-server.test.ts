@@ -33,9 +33,27 @@ describe('page chrome is chosen on the server', () => {
     expect(fs.existsSync(path.join(appDir, 'page.tsx'))).toBe(false);
   });
 
-  it('puts every other page in the (site) group', () => {
-    const outside = pages(appDir).filter((p) => !p.startsWith('(landing)') && !p.startsWith('(site)'));
+  it('puts every other page in the (site) group, or in (viewer) for screen-sized views', () => {
+    const outside = pages(appDir).filter((p) => !/^\((landing|site|viewer)\)/.test(p));
     expect(outside).toEqual([]);
+    expect(pages(path.join(appDir, '(viewer)'))).toEqual([path.join('(viewer)', 'nexus', 'page.tsx')]);
+  });
+
+  it('gives (viewer) pages the site chrome filling the screen, with no footer below them', () => {
+    // /nexus inside the normal chrome scrolled by the 1 px header border plus the
+    // phone tab-bar padding or the desktop footer; a small scroll then put the
+    // viewer's Full screen button under the sticky header and its panel under the footer.
+    expect(read(appDir, '(viewer)', 'layout.tsx')).toContain('<SiteChrome fill>');
+    expect(read(appDir, '(viewer)', 'not-found.tsx')).toContain('<NotFoundContent />');
+    const chrome = read(src, 'components', 'SiteChrome.tsx');
+    const fillBranch = chrome.slice(chrome.indexOf('if (fill)'), chrome.indexOf('const footerStats'));
+    expect(fillBranch).toContain('className="flex h-dvh flex-col"');
+    expect(fillBranch).toContain('<main className="relative min-h-0 flex-1">');
+    expect(fillBranch).not.toMatch(/<Footer\b|pb-16/);
+    for (const c of ['Header', 'BottomTabBar']) expect(fillBranch).toContain(`<${c}`);
+    const nexus = read(appDir, '(viewer)', 'nexus', 'nexus-client.tsx');
+    expect(nexus).toMatch(/<section[^>]*className="absolute inset-0 overflow-hidden"/);
+    expect(nexus).not.toMatch(/100d?vh/);
   });
 
   it('gives the landing its own chrome in the (landing) layout', () => {

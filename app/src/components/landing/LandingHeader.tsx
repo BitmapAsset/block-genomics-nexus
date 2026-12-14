@@ -227,12 +227,12 @@ export default function LandingHeader() {
         </nav>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {/* Phones get search inside the menu instead, so Connect stays on-screen */}
-          <div className="hidden sm:block">
+          {/* Below lg, search and theme live in the menu: from 640 px the bar had no room for them and the menu button went off screen */}
+          <div className="hidden lg:block">
             <GlobalSearch />
           </div>
           <NotificationBell />
-          <div className="hidden sm:block">
+          <div className="hidden lg:block">
             <ThemeToggle />
           </div>
           <WalletConnect />
@@ -253,7 +253,7 @@ export default function LandingHeader() {
       {/* Mobile menu dropdown */}
       {menuOpen && (
         <nav data-mobile-menu className="xl:hidden max-h-[calc(100dvh-4rem)] overflow-y-auto border-t border-border bg-bg-primary/95 backdrop-blur-xl px-4 py-3 flex flex-col gap-1">
-          <div className="flex items-center gap-2 pb-2 sm:hidden">
+          <div className="flex items-center gap-2 pb-2 lg:hidden">
             <div className="min-w-0 flex-1">
               <GlobalSearch />
             </div>
