@@ -140,7 +140,12 @@ const nextConfig: NextConfig = {
       // code. Without the exclusion this rule matched every path in the app,
       // which is what made the immutable rule for hashed build output dead and
       // republished `no-store` API responses as `public, s-maxage=60`.
-      source: "/((?!api/|_next/static/|og/|mcp$|sw\\.js$).*)",
+      // The three .well-known route handlers set their own too (door-keys:
+      // `no-store` until a key is configured, then 60 s; bg-event-keys: 300 s;
+      // the MCP server card: 300 s / 3600 s); the static files in
+      // public/.well-known keep this rule.
+      source:
+        "/((?!api/|_next/static/|og/|mcp$|sw\\.js$|\\.well-known/(?:door-keys|bg-event-keys)\\.json$|\\.well-known/mcp/server-card\\.json$).*)",
       headers: [
         {
           key: "Cache-Control",
