@@ -350,7 +350,9 @@ describe('R2-8 only a real allow opens; plain words while waiting', () => {
   it('R2-8a a 200 whose receipt says deny does not open the door', async () => {
     const entry = visitLog(2)[1];
     expect(entry.decision).toBe('deny');
-    knockRoutes(ok({ ...openData(entry), open: true }));
+    // A malformed server answer: 200 and open:true, but the receipt records a deny.
+    const allowed = openData(visitLog(1)[0]);
+    knockRoutes(ok({ ...allowed, receipt: { ...allowed.receipt, decision: entry.decision, authMethod: entry.authMethod } }));
     render(<DoorsSection height={HEIGHT} owner={OWNER} />);
     fireEvent.click(await screen.findByTestId('door-knock'));
     await screen.findByTestId('door-answer');
