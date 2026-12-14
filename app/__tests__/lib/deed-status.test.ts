@@ -246,7 +246,9 @@ describe('every other state of PLAN §7', () => {
   });
 
   it('registry behind: canonical holder answered and differs from the record', () => {
-    const s = deedStatus(owned(deed('canonical'), holder(BOB), avail({ chain: 'ok' })), NOW);
+    // The render cache always dates a holder it serves; a holder with no time is not fresh (review 3c).
+    const at1m = new Date(NOW - 60_000).toISOString();
+    const s = deedStatus(owned(deed('canonical'), holder(BOB, false, at1m), avail({ chain: 'ok', checkedAt: at1m })), NOW);
     expect(s.badge).toBe('Holder on Bitcoin · record catching up');
     expect(s.tone).toBe('neutral');
   });
