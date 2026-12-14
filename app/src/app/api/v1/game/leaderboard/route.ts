@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import prisma from '@/lib/prisma';
 import { enforceRateLimit } from '@/lib/api-rate-limit';
 import { INVALID_BLOCK_HEIGHT_MESSAGE, parseBlockHeight } from '@/lib/block-height';
@@ -23,6 +24,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ entries });
   } catch (err) {
     console.error('[Leaderboard GET]', err);
-    return NextResponse.json({ error: 'Failed to fetch leaderboard' }, { status: 500 });
+    return error('Failed to fetch leaderboard', 500, { cause: err });
   }
 }

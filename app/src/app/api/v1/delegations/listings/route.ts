@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
     // the background sync lagged. An outage is a retryable 503, never a grant.
     const owns = await requireLiveBlockOwner(walletAddress, existing ? existing.blockHeight : blockHeight);
     if (!owns.ok) {
-      return error(owns.reason ?? 'Not the block owner', owns.status);
+      return error(owns.reason ?? 'Not the block owner', owns.status, { expose: true });
     }
 
     const listing = existing

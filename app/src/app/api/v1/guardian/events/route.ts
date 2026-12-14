@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import prisma from '@/lib/prisma';
 import { enforceRateLimit } from '@/lib/api-rate-limit';
 import { validateMonitorAuth } from '@/lib/monitor-tokens';
@@ -41,6 +42,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ events });
   } catch (err: unknown) {
     console.error('[Guardian Events]', err);
-    return NextResponse.json({ error: 'Failed to fetch events' }, { status: 500 });
+    return error('Failed to fetch events', 500, { cause: err });
   }
 }

@@ -670,7 +670,7 @@ splitChunks: {
 
 ```
 Content-Security-Policy: default-src 'self'; connect-src 'self' https://mempool.space ...
-X-Frame-Options: SAMEORIGIN
+X-Frame-Options: DENY
 Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 X-Content-Type-Options: nosniff
 Referrer-Policy: strict-origin-when-cross-origin

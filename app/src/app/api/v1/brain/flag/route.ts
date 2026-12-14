@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import prisma from '@/lib/prisma';
 import { FLAG_THRESHOLD_SOFT, FLAG_THRESHOLD_HARD } from '@/lib/protocol';
 import { verifySignedAction } from '@/lib/signed-action';
@@ -75,7 +76,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ success: true, flagCount, status });
   } catch (err) {
-    return NextResponse.json({ error: 'Failed to process flag' }, { status: 500 });
+    return error('Failed to process flag', 500, { cause: err });
   }
 }
 

@@ -117,6 +117,38 @@ describe('POST /lightning/invoice', () => {
     expect(mockRateLimit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ bucket: 'v1-lightning-invoice' }));
   });
 
+  // harden1 round 2: the last direct 5xx in this route goes through error().
+  it('a failed charge answers the generic 500 with a request id, and the provider text stays in the log', async () => {
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockCreateInvoice.mockRejectedValueOnce(new Error('ZBD rejected apikey zbd_live_123 at https://api.zebedee.io/v0/charges'));
+    const { token } = await mintVerifiedSession(OWNER.address, []);
+    const res: any = await INVOICE(jsonReq(invoiceBody, token));
+    logged.mockRestore();
+
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({
+      success: false,
+      error: 'Something went wrong on our side. Please try again.',
+      requestId: expect.any(String),
+    });
+    expect(JSON.stringify(res.body)).not.toContain('zbd_live_123');
+  });
+
+  it('a missing payment configuration keeps its written 503 text, with a request id', async () => {
+    const warned = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockCreateInvoice.mockRejectedValueOnce(new Error('ZBD_API_KEY not configured'));
+    const { token } = await mintVerifiedSession(OWNER.address, []);
+    const res: any = await INVOICE(jsonReq(invoiceBody, token));
+    warned.mockRestore();
+
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({
+      success: false,
+      error: 'Lightning payments are being set up — check back soon!',
+      requestId: expect.any(String),
+    });
+  });
+
   it('a rate-limited caller is stopped before any charge', async () => {
     mockRateLimit.mockResolvedValueOnce({ response: { status: 429 }, headers: {} });
     const { token } = await mintVerifiedSession(OWNER.address, []);

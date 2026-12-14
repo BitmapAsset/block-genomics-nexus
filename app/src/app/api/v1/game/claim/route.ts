@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import prisma from '@/lib/prisma';
 import { processReward, calculateLevel, checkAchievements } from '@/lib/game-logic';
 import { verifySignedAction } from '@/lib/signed-action';
@@ -109,6 +110,6 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     console.error('[Claim POST]', err);
-    return NextResponse.json({ error: 'Failed to claim' }, { status: 500 });
+    return error('Failed to claim', 500, { cause: err });
   }
 }

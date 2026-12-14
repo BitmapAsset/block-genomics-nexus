@@ -27,6 +27,7 @@
 import crypto from 'crypto';
 import prisma from '@/lib/prisma';
 import { bearerFrom } from '@/lib/sandbox-tier';
+import { safeErrorText } from '@/lib/safe-text';
 
 /** Plaintext token prefix. Distinct from `bg_agent_` / `bg_sbx_` so the tier is obvious on sight. */
 export const VERIFIED_TOKEN_PREFIX = 'bg_vfy_';
@@ -222,7 +223,8 @@ export async function authenticateSession(
   try {
     record = await lookup(tokenHash);
   } catch (e: unknown) {
-    console.warn('[verified-sessions] lookup failed:', e instanceof Error ? e.message : String(e));
+    // safeErrorText: String(e) throws on some values, and this must still answer 503.
+    console.warn('[verified-sessions] lookup failed:', safeErrorText(e, 300));
     return { ok: false, status: 503, reason: 'Session verification temporarily unavailable' };
   }
 

@@ -213,7 +213,12 @@ describe('fail closed when no secret is configured', () => {
     ]) {
       const res = await run(req);
       expect(res.status).toBe(503);
-      expect(res.body).toEqual({ success: false, error: 'Cron endpoint disabled: secret not configured' });
+      // A deliberate 503 keeps its words (expose) and, like every 5xx, carries a request id.
+      expect(res.body).toEqual({
+        success: false,
+        error: 'Cron endpoint disabled: secret not configured',
+        requestId: expect.any(String),
+      });
     }
     expectRefusedBeforeWork();
   });

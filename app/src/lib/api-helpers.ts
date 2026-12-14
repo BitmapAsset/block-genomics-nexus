@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { verifyBip322 } from '@/lib/bip322';
+import { safeErrorText } from '@/lib/safe-text';
 
 interface SuccessResponse<T> {
   success: true;
@@ -9,6 +10,44 @@ interface SuccessResponse<T> {
 interface ErrorResponse {
   success: false;
   error: string;
+  /** Present on every 5xx: quote it to support; the server log carries the same id. */
+  requestId?: string;
+}
+
+/** The only text a 5xx body carries unless the caller opted in with `expose`. */
+export const GENERIC_SERVER_ERROR = 'Something went wrong on our side. Please try again.';
+
+export interface ErrorOptions {
+  /**
+   * The message was written for the caller and is safe to show on a 5xx, e.g. a
+   * 503 "On-chain ownership could not be confirmed right now. Retry shortly.".
+   * Set it only for a string literal or a lib result whose 5xx reasons are all
+   * literals. Never for a caught exception's text: that is what this guards.
+   */
+  expose?: boolean;
+  /** The caught value behind the error. Logged with the request id, never sent. */
+  cause?: unknown;
+}
+
+/** A fresh id for one failed request. */
+export function newRequestId(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (c?.randomUUID) return c.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/**
+ * Cap for the logged message and cause. A Prisma validation error renders the
+ * call's arguments, request input included, after "Invalid `prisma.x.y()`
+ * invocation" (@prisma/client 6.19.3 runtime/library.js), so the cap applies to
+ * every cause, whatever it is.
+ */
+export const LOGGED_CAUSE_MAX = 2_000;
+
+/** Never throws: it runs inside a route's catch block. */
+function describeCause(cause: unknown): string | undefined {
+  if (cause === undefined) return undefined;
+  return safeErrorText(cause, LOGGED_CAUSE_MAX, { stack: true });
 }
 
 /**
@@ -26,16 +65,43 @@ export function success<T>(
 }
 
 /**
- * Wrap an error API response. Sanitizes internal details on 500s in production.
- * @param message - Error description (sanitized in prod for 5xx)
+ * Wrap an error API response in the standard `{ success: false, error }` envelope.
+ *
+ * Below 500 the message is sent as given: those are written for the caller.
+ * From 500 up, in every environment, the body says GENERIC_SERVER_ERROR and
+ * carries a `requestId` (also sent as `X-Request-Id`); the real message goes to
+ * the server log under the same id. Routes pass `message` straight from a catch
+ * block, so this is the one place that keeps an exception's text (a database
+ * host, a column name, an upstream URL) out of a response. A deliberate,
+ * caller-facing 5xx text keeps its words with `{ expose: true }`.
+ *
+ * @param message - Error description (logged, not sent, on a 5xx without `expose`)
  * @param status - HTTP status code (default 400)
  */
-export function error(message: string, status = 400): NextResponse<ErrorResponse> {
-  // In production, don't leak internal error details on 500s
-  const safeMessage = status >= 500 && process.env.NODE_ENV === 'production'
-    ? 'Internal server error'
-    : message;
-  return NextResponse.json({ success: false as const, error: safeMessage }, { status });
+export function error(message: string, status = 400, opts: ErrorOptions = {}): NextResponse<ErrorResponse> {
+  if (status < 500) {
+    return NextResponse.json({ success: false as const, error: message }, { status });
+  }
+  const requestId = newRequestId();
+  // The log is best effort: error() runs inside a route's catch block and must not throw.
+  try {
+    const entry = JSON.stringify({
+      event: 'api_error',
+      requestId,
+      status,
+      exposed: opts.expose === true,
+      message: safeErrorText(message, LOGGED_CAUSE_MAX),
+      cause: describeCause(opts.cause),
+    });
+    if (opts.expose) console.warn('[api-error]', entry);
+    else console.error('[api-error]', entry);
+  } catch {
+    /* a log line is not worth a second failure */
+  }
+  return NextResponse.json(
+    { success: false as const, error: opts.expose ? message : GENERIC_SERVER_ERROR, requestId },
+    { status, headers: { 'X-Request-Id': requestId } }
+  );
 }
 
 /** After `<`, these start a tag, end tag, comment/doctype or processing instruction. */

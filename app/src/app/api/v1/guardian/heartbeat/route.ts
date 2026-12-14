@@ -35,7 +35,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { verifyWalletSignature } from '@/lib/api-helpers';
+import { error, verifyWalletSignature } from '@/lib/api-helpers';
 import { requireLiveBlockOwner, gateDenialResponse } from '@/lib/ownership-gate';
 import { consumeChallengeFromMessage } from '@/lib/challenges';
 import { emitGuardianTransition, walletProofOf } from '@/lib/block-event-emitters';
@@ -104,6 +104,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true, timestamp: new Date().toISOString() });
   } catch (err: unknown) {
     console.error('[Guardian Heartbeat]', err);
-    return NextResponse.json({ error: 'Heartbeat failed' }, { status: 500 });
+    return error('Heartbeat failed', 500, { cause: err });
   }
 }

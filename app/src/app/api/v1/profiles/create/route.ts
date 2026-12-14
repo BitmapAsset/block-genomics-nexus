@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
     // had already sold. An outage is a retryable 503, never a grant.
     const owns = await requireLiveBlockOwner(walletAddress, blockHeight);
     if (!owns.ok) {
-      return error(owns.reason ?? 'Wallet does not own this block', owns.status);
+      return error(owns.reason ?? 'Wallet does not own this block', owns.status, { expose: true });
     }
 
     // Check handle uniqueness across both User and BlockProfile tables

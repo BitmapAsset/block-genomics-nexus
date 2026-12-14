@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import { prisma } from '@/lib/prisma';
 import { enforceRateLimit } from '@/lib/api-rate-limit';
 import { INVALID_BLOCK_HEIGHT_MESSAGE, parseBlockHeight } from '@/lib/block-height';
@@ -34,8 +35,7 @@ export async function GET(
       : block.owner;
 
     return NextResponse.json({ success: true, data: { ...block, owner } });
-  } catch (error) {
-    console.error('Block fetch error:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+  } catch (err) {
+    return error('Block fetch error', 500, { cause: err });
   }
 }

@@ -7,8 +7,10 @@ const securityHeaders = [
     value: "on",
   },
   {
+    // DENY, matching the CSP's `frame-ancestors 'none'`: no page of this site is
+    // meant to be framed, by another origin or by itself.
     key: "X-Frame-Options",
-    value: "SAMEORIGIN",
+    value: "DENY",
   },
   {
     key: "X-Content-Type-Options",

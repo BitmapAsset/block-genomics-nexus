@@ -95,7 +95,7 @@ async function verifyPost(req: NextRequest) {
         // FAIL CLOSED: the deed or its live holder could not be established.
         // Surface a retryable "temporarily unavailable" (503) instead of a hard
         // 403, and do NOT grant ownership.
-        return error('On-chain verification temporarily unavailable. Please try again shortly.', 503);
+        return error('On-chain verification temporarily unavailable. Please try again shortly.', 503, { expose: true });
       } else {
         return error(
           `This wallet does not hold the .bitmap deed for block ${blockHeight}. ` +

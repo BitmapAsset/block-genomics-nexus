@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import prisma from '@/lib/prisma';
 import { sandboxGate } from '@/lib/sandbox-keys';
 import { enforceRateLimit } from '@/lib/api-rate-limit';
@@ -113,8 +114,7 @@ export async function GET(req: NextRequest) {
         })),
       },
     }, { headers: gate.headers });
-  } catch (error) {
-    console.error('Search error:', error);
-    return NextResponse.json({ success: false, error: 'Search failed' }, { status: 500 });
+  } catch (err) {
+    return error('Search failed', 500, { cause: err });
   }
 }

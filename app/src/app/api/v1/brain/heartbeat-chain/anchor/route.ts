@@ -6,6 +6,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import { getChainTip } from '@/lib/brain/heartbeat-chain';
 import { enforceRateLimit } from '@/lib/api-rate-limit';
 
@@ -38,6 +39,6 @@ export async function GET(req: Request) {
     });
   } catch (err) {
     console.error('[HeartbeatChain Anchor]', err);
-    return NextResponse.json({ error: 'Failed to generate anchor' }, { status: 500 });
+    return error('Failed to generate anchor', 500, { cause: err });
   }
 }

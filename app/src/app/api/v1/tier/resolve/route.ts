@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
     // scan), and every browser connect made that call for whoever was connected.
     const auth = await authenticateSession(sessionTokenFromHeaders(req.headers));
     if (!auth.ok || !auth.session) {
-      return error(auth.reason ?? 'A verified session is required to resolve a tier', auth.status);
+      return error(auth.reason ?? 'A verified session is required to resolve a tier', auth.status, { expose: true });
     }
     if (auth.session.walletAddress !== walletAddress) {
       return error('A session can only resolve the tier of its own wallet', 403);

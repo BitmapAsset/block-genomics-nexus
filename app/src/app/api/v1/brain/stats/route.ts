@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import prisma from '@/lib/prisma';
 import { MORAL_CODE } from '@/lib/protocol';
 import { enforceRateLimit } from '@/lib/api-rate-limit';
@@ -28,7 +29,7 @@ export async function GET(req: Request) {
         recentActions,
       },
     });
-  } catch {
-    return NextResponse.json({ error: 'Failed to fetch stats' }, { status: 500 });
+  } catch (err) {
+    return error('Failed to fetch stats', 500, { cause: err });
   }
 }

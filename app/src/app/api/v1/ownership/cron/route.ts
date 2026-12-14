@@ -47,7 +47,7 @@ export async function GET(req: NextRequest) {
     // against, so refuse before any database work rather than run unguarded.
     if (!cronSecret && !syncSecret) {
       console.error('[ownership-cron] neither CRON_SECRET nor OWNERSHIP_SYNC_SECRET set — refusing request');
-      return error('Cron endpoint disabled: secret not configured', 503);
+      return error('Cron endpoint disabled: secret not configured', 503, { expose: true });
     }
 
     const bearer = bearerFrom(req.headers.get('authorization'));

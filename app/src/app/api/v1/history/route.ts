@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   // query string alone made every wallet's log public (bg47 E2E-02).
   const auth = await authenticateSession(sessionTokenFromHeaders(req.headers));
   if (!auth.ok || !auth.session) {
-    return error(auth.reason ?? "A verified session is required to read history", auth.status);
+    return error(auth.reason ?? "A verified session is required to read history", auth.status, { expose: true });
   }
   if (auth.session.walletAddress !== wallet) {
     return error("A session can only read its own wallet's history", 403);

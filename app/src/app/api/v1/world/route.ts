@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { verifyWalletSignature } from '@/lib/api-helpers';
+import { error, verifyWalletSignature } from '@/lib/api-helpers';
 import { consumeChallenge } from '@/lib/challenges';
 import { verifyActionBinding, hashBody } from '@/lib/action-message';
 import { emitAgentEvent } from '@/lib/agent-events';
@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ objects, terrain });
   } catch (err) {
     console.error('[World GET]', err);
-    return NextResponse.json({ error: 'Failed to fetch world data' }, { status: 500 });
+    return error('Failed to fetch world data', 500, { cause: err });
   }
 }
 
@@ -165,6 +165,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ object }, { status: 201, headers: rl.headers });
   } catch (err) {
     console.error('[World POST]', err);
-    return NextResponse.json({ error: 'Failed to create object' }, { status: 500 });
+    return error('Failed to create object', 500, { cause: err });
   }
 }

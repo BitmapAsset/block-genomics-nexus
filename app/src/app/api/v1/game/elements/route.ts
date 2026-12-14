@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { verifyWalletSignature } from '@/lib/api-helpers';
+import { error, verifyWalletSignature } from '@/lib/api-helpers';
 import { consumeChallenge } from '@/lib/challenges';
 import { verifyActionBinding, hashBody } from '@/lib/action-message';
 import { requireLiveBlockOwner, gateDenialResponse } from '@/lib/ownership-gate';
@@ -75,6 +75,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ element }, { status: 201 });
   } catch (err) {
     console.error('[GameElements POST]', err);
-    return NextResponse.json({ error: 'Failed to create game element' }, { status: 500 });
+    return error('Failed to create game element', 500, { cause: err });
   }
 }

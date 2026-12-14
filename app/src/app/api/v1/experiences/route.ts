@@ -73,7 +73,8 @@ export async function POST(req: NextRequest) {
       path: '/api/v1/experiences',
       manifestHash,
     });
-    if (!gate.ok) return error(gate.error, gate.status);
+    // A 5xx here is the ownership gate's literal 503 "retry shortly" text.
+    if (!gate.ok) return error(gate.error, gate.status, { expose: true });
 
     // Brain moral judge on the human-readable manifest text — hard publication gate.
     const judgement = await judgeExperienceManifest({
