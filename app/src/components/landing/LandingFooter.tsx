@@ -132,13 +132,6 @@ export default function LandingFooter({ className, initialStats = null }: { clas
             </h3>
             <div className="rounded-lg p-3 space-y-2" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
               <div className="flex items-center justify-between">
-                <span className="text-xs" style={{ color: '#c8d0da' }}>Status</span>
-                <span className="flex items-center gap-1.5 text-xs" style={{ color: '#4ade80' }}>
-                  <span className="h-1.5 w-1.5 rounded-full animate-pulse" style={{ background: '#4ade80' }} />
-                  Online
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
                 <span className="text-xs" style={{ color: '#c8d0da' }}>Agents</span>
                 <span className="text-xs" style={{ color: '#e2e8f0' }}>{stats ? stats.verifiedAgents.toLocaleString('en-US') : '—'}</span>
               </div>
