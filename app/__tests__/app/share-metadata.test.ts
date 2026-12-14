@@ -7,7 +7,7 @@
  */
 
 jest.mock('@/lib/block-summary', () => ({ isAboveTip: async (h: number) => h > 972_700 }));
-jest.mock('@/app/(site)/nexus/nexus-client', () => () => null);
+jest.mock('@/app/(viewer)/nexus/nexus-client', () => () => null);
 jest.mock('@/app/(site)/whitepaper/whitepaper-client', () => () => null);
 // ESM-only renderers the docs/protocol pages import; only their metadata is under test.
 jest.mock('react-markdown', () => () => null);
@@ -20,7 +20,7 @@ import { metadata as whitepaper } from '@/app/(site)/whitepaper/page';
 import { metadata as brain } from '@/app/(site)/brain/layout';
 import { metadata as docs } from '@/app/(site)/docs/page';
 import { metadata as protocol } from '@/app/(site)/protocol/page';
-import { generateMetadata as nexusMeta } from '@/app/(site)/nexus/page';
+import { generateMetadata as nexusMeta } from '@/app/(viewer)/nexus/page';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const ROOT_TITLE = 'Block Genomics — Bitcoin DNA for Verified AI';

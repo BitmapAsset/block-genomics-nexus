@@ -61,12 +61,11 @@ function NexusContent() {
     <>
       {showWarp && <NexusWarpEntry onComplete={handleWarpComplete} />}
       <BlockParamToast raw={searchParams.get('block')} />
+      {/* Fills <main> of the (viewer) chrome, which ends at the bottom of the screen (SiteChrome `fill`). */}
       <section
-        className="w-full overflow-hidden"
-        style={{
-          background: '#0a0a0f',
-          height: 'calc(100dvh - 4rem)',
-        }}
+        data-nexus-view
+        className="absolute inset-0 overflow-hidden"
+        style={{ background: '#0a0a0f' }}
       >
         {checked && (
           <WebGLErrorBoundary
@@ -84,7 +83,7 @@ function NexusContent() {
 
 export default function NexusPage() {
   return (
-    <Suspense fallback={<div className="h-[calc(100vh-4rem)] w-full" style={{ background: '#0a0a0f' }} />}>
+    <Suspense fallback={<div className="absolute inset-0" style={{ background: '#0a0a0f' }} />}>
       <NexusContent />
     </Suspense>
   );
