@@ -80,7 +80,14 @@ const deedAt = (verdict: 'canonical' | 'disputed' | 'none' | 'undetermined', rea
   ...(reason ? { reason } : {}),
   source: 'resolver',
 });
-const okChain = () => ({ chain: 'ok' as const, checkedAt: null, lastVerifiedAt: null, unavailableSince: null });
+// The server records the agreeing hosts beside every `chain: 'ok'` (owner-freshness.ts getOwnerAvailability).
+const okChain = () => ({
+  chain: 'ok' as const,
+  checkedAt: null,
+  lastVerifiedAt: null,
+  unavailableSince: null,
+  sources: ['esplora:mempool.space', 'esplora:blockstream.info'],
+});
 const unchecked = () => ({ chain: 'unchecked' as const, checkedAt: null, lastVerifiedAt: null, unavailableSince: null });
 
 function own(
@@ -96,7 +103,6 @@ const FOUR_MIN = new Date(NOW - 4 * 60_000).toISOString();
 
 const CASES: { name: string; o: BlockOwnership; key: string; line: string | null }[] = [
   { name: 'verified with its age', o: own({ ownerAddress: A, inscriptionId: STORED }, 'canonical', { address: A, pending: false, checkedAt: FOUR_MIN }), key: 'verified', line: 'You hold this deed · checked 4 min ago' },
-  { name: 'verified without a check time', o: own({ ownerAddress: A, inscriptionId: STORED }, 'canonical', { address: A, pending: false }), key: 'verified', line: 'You hold this deed' },
   { name: 'registry behind', o: own({ ownerAddress: B, inscriptionId: STORED }, 'canonical', { address: A, pending: false, checkedAt: FOUR_MIN }), key: 'registry-behind', line: null },
   { name: 'disputed', o: own({ ownerAddress: A, inscriptionId: STORED }, 'disputed'), key: 'disputed', line: null },
   { name: 'no deed found', o: own({ ownerAddress: A, inscriptionId: STORED }, 'none'), key: 'no-deed-found', line: null },
@@ -121,6 +127,14 @@ describe('holderDeedLine: one line per deed key', () => {
       const line = holderDeedLine(c.o, deedStatus(c.o, NOW), NOW) ?? '';
       expect(line.startsWith('You hold this deed')).toBe(verifiedOnDeedRule(c.o));
     }
+  });
+
+  // Review 2026-12-14 finding 3c: a holder with no check time is not fresh, so not verified (was: verified, "You hold this deed").
+  it('a holder without a check time is stale, not verified, and keeps the visitor text', () => {
+    const o = own({ ownerAddress: A, inscriptionId: STORED }, 'canonical', { address: A, pending: false });
+    const status = deedStatus(o, NOW);
+    expect(status).toMatchObject({ key: 'stale', tone: 'neutral' });
+    expect(holderDeedLine(o, status, NOW)).toBeNull();
   });
 
   it('a "verified" key without the deed rule keeps the visitor text', () => {

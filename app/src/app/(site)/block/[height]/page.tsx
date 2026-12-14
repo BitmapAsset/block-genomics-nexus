@@ -25,6 +25,7 @@ import ActivityFeed from './activity-feed';
 import GuardianCard from './guardian-card';
 import Hero from './hero';
 import DeedCard from './deed-card';
+import { showProofLink } from './proof/proof-flag';
 import BuildCard from './build-card';
 import PhoneDock from './phone-dock';
 import HolderSwitch from './holder-switch';
@@ -520,8 +521,15 @@ function BlockFactsPanel({ data }: { data: BlockPageData }) {
 
 // ── Page ────────────────────────────────────────────────────────────────
 
-export default async function BlockPage({ params }: { params: Promise<{ height: string }> }) {
+export default async function BlockPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ height: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { height: raw } = await params;
+  const proofLink = showProofLink(searchParams ? await searchParams : undefined);
   const height = parseBlockParam(raw);
   if (height === undefined) notFound();
   if (await isUnmined(height)) notFound();
@@ -562,11 +570,16 @@ export default async function BlockPage({ params }: { params: Promise<{ height: 
       <GuardianCard key="guardian" {...guardianProps} />
     );
   const deedCard = claimed ? (
-    <HolderSwitch key="deed" slot="deed" owner={owner} holder={<DeedCard data={data} status={status} now={now} holder />}>
-      <DeedCard data={data} status={status} now={now} />
+    <HolderSwitch
+      key="deed"
+      slot="deed"
+      owner={owner}
+      holder={<DeedCard data={data} status={status} now={now} holder proofLink={proofLink} />}
+    >
+      <DeedCard data={data} status={status} now={now} proofLink={proofLink} />
     </HolderSwitch>
   ) : (
-    <DeedCard key="deed" data={data} status={status} now={now} />
+    <DeedCard key="deed" data={data} status={status} now={now} proofLink={proofLink} />
   );
   const buildCard = claimed ? (
     <HolderSwitch slot="build" owner={owner} holder={<BuildCard data={data} now={now} holder />}>
