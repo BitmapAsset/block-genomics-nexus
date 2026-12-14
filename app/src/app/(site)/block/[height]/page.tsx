@@ -29,6 +29,7 @@ import DeedCard from './deed-card';
 import BuildCard from './build-card';
 import PhoneDock from './phone-dock';
 import HolderSwitch from './holder-switch';
+import DoorsSection from './doors-section';
 import { guardianCardState, guardianDisplayState } from '@/lib/blockGuardian';
 import { listBlockEvents } from '@/lib/block-events';
 import { scaleLineForTxCount } from '@/lib/world-scale';
@@ -644,6 +645,9 @@ export default async function BlockPage({ params }: { params: Promise<{ height: 
         {cards}
         {buildCard}
       </div>
+
+      {/* ── Doors: renders nothing unless the doors UI flag is on and the server has doors enabled ── */}
+      <DoorsSection height={height} owner={owner} />
 
       <ActivitySection data={data} events={events} status={status} />
 
