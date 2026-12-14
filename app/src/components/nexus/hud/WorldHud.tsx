@@ -232,13 +232,13 @@ export default function WorldHud(props: WorldHudProps) {
       {/* On phones the column spans the width under the title (one caption line or none) and starts at 64 px like
           desktop's; it takes no taps itself (its gaps pass them to the scene). */}
       <div className={phone ? 'pointer-events-none absolute left-3 right-3 top-16 flex max-w-[420px] flex-col gap-2' : 'pointer-events-none absolute left-3 top-16 flex w-[220px] max-w-[calc(100vw-24px)] flex-col gap-2'}>
-        <div role="group" aria-label="View" className={phone ? 'flex flex-row gap-2 max-w-[calc(100%-77px)]' : 'flex flex-col gap-2'}>
+        <div role="group" aria-label="View" className={phone ? 'relative flex flex-row items-center gap-2 max-w-[calc(100%-52px)]' : 'flex flex-col gap-2'}>
           <button
             ref={flyRef}
             type="button"
             aria-pressed={isFly}
             onClick={() => onViewMode('flyover')}
-            className={`${modeButton(isFly)} pointer-events-auto`}
+            className={`${modeButton(isFly)} pointer-events-auto${phone ? ' shrink-0' : ''}`}
           >
             <Plane size={18} strokeWidth={1.75} aria-hidden="true" />
             Fly
@@ -294,6 +294,14 @@ export default function WorldHud(props: WorldHudProps) {
               </div>
             )}
           </div>
+          {phone && (
+            <ControlsLegend
+              phone
+              open={legendOpen}
+              onOpenChange={setLegendOpen}
+              bindHotkey={false}
+            />
+          )}
         </div>
 
         {(isFly || isWalk) && (
@@ -392,12 +400,14 @@ export default function WorldHud(props: WorldHudProps) {
         </p>
       )}
 
-      <ControlsLegend
-        phone={phone}
-        open={legendOpen}
-        onOpenChange={setLegendOpen}
-        bindHotkey={false}
-      />
+      {!phone && (
+        <ControlsLegend
+          phone={false}
+          open={legendOpen}
+          onOpenChange={setLegendOpen}
+          bindHotkey={false}
+        />
+      )}
     </div>
   );
 }

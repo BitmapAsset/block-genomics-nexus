@@ -98,3 +98,82 @@ describe('ControlsLegend rows', () => {
     expect(text).not.toMatch(/reset|home|gamepad|thumb pad|double-click|dbl-click|arrows|soon|focus|stick/i);
   });
 });
+
+describe('ControlsLegend placements and phone interactions', () => {
+  it('phone: trigger is inline (not bottom-right) with 44 px target; panel opens below and fits 360', () => {
+    render(<ControlsLegend phone={true} />);
+    const trigger = screen.getByRole('button', { name: 'Controls (?)' });
+    const wrap = trigger.parentElement as HTMLElement;
+
+    expect(trigger).toBe(screen.getByTestId('world-controls-trigger'));
+    expect(trigger.textContent).toBe('?');
+    expect(trigger.className).toMatch(/min-h-\[(44|48)px\]/);
+    expect(trigger.className).toMatch(/min-w-\[(44|48)px\]/);
+    expect(wrap.className).not.toContain('absolute');
+    expect(wrap.className).not.toContain('right-');
+    expect(wrap.className).not.toContain('bottom-');
+
+    fireEvent.click(trigger);
+    const panel = screen.getByTestId('world-controls-legend');
+    expect(panel.className).toContain('top-full');
+    expect(panel.className).toContain('left-0');
+    expect(panel.className).toContain('mt-2');
+    expect(panel.className).toContain('max-w-[calc(100vw-24px)]');
+    expect(panel.className).not.toContain('mb-2');
+
+    fireEvent.click(trigger);
+    expect(screen.queryByTestId('world-controls-legend')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('phone: opens by "?" and closes by Escape, returning focus to the "?" button', () => {
+    render(<ControlsLegend phone={true} />);
+    const trigger = screen.getByTestId('world-controls-trigger');
+
+    fireEvent.keyDown(window, { key: '?', code: 'Slash', shiftKey: true });
+    expect(screen.getByTestId('world-controls-legend')).toBeTruthy();
+
+    screen.getByRole('button', { name: 'Close controls' }).focus();
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    expect(screen.queryByTestId('world-controls-legend')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('phone: opens by H and closes by outside click, returning focus to the "?" button', () => {
+    render(<ControlsLegend phone={true} />);
+    const trigger = screen.getByTestId('world-controls-trigger');
+
+    fireEvent.keyDown(window, { key: 'h', code: 'KeyH' });
+    const panel = screen.getByTestId('world-controls-legend');
+    expect(panel).toBeTruthy();
+
+    fireEvent.mouseDown(panel);
+    expect(screen.getByTestId('world-controls-legend')).toBeTruthy();
+
+    screen.getByRole('button', { name: 'Close controls' }).focus();
+    fireEvent.mouseDown(document.body);
+
+    expect(screen.queryByTestId('world-controls-legend')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('desktop: anchors bottom-left (clear of the right block panel) and opens panel above', () => {
+    render(<ControlsLegend phone={false} />);
+    const trigger = screen.getByTestId('world-controls-trigger');
+    const wrap = trigger.parentElement as HTMLElement;
+
+    expect(wrap.className).toContain('absolute');
+    expect(wrap.className).toContain('left-3');
+    expect(wrap.className).toContain('bottom-[calc(88px+env(safe-area-inset-bottom))]');
+    expect(wrap.className).toContain('items-start');
+    expect(wrap.className).not.toContain('right-');
+    expect(wrap.className).not.toContain('top-');
+
+    fireEvent.click(trigger);
+    const panel = screen.getByTestId('world-controls-legend');
+    expect(panel.className).toContain('mb-2');
+    expect(panel.className).toContain('max-w-[calc(100vw-24px)]');
+    expect(panel.className).not.toContain('top-full');
+  });
+});
