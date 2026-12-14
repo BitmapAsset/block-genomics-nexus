@@ -65,10 +65,20 @@ export function ageOf(iso: string, now: number): string {
   return `${Math.floor(hours / 24)} days ago`;
 }
 
+/** A missing or unreadable check time is never fresh. */
 function isFreshCheckTime(checkedAt: string | null | undefined, now: number): boolean {
-  if (!checkedAt) return true;
+  if (!checkedAt) return false;
   const ts = Date.parse(checkedAt);
   return Number.isFinite(ts) && now - ts < DEED_FRESH_MS;
+}
+
+/**
+ * The latest holder check agreed: chain `ok` from at least two distinct
+ * sources. A holder carried past a failed check (no sources) is not this.
+ */
+function twoSourcesAgreed(ownership: BlockOwnership): boolean {
+  const a = ownership.availability;
+  return a?.chain === 'ok' && new Set(a.sources ?? []).size >= 2;
 }
 
 export function hasQuorumFailure(ownership: BlockOwnership): boolean {
@@ -90,6 +100,7 @@ export function isFreshAgreement(ownership: BlockOwnership, now: number): boolea
   if (!verifiedOnDeedRule(ownership)) return false;
   if (ownership.deed?.unreachableSince) return false;
   if (hasQuorumFailure(ownership)) return false;
+  if (!twoSourcesAgreed(ownership)) return false;
   const checkedAt = ownership.deed?.checkedAt ?? ownership.availability?.lastVerifiedAt ?? null;
   return isFreshCheckTime(checkedAt, now);
 }
@@ -154,7 +165,7 @@ export function deedStatus(ownership: BlockOwnership, now: number = Date.now()):
     !deed.unreachableSince &&
     !hasQuorumFailure(ownership)
   ) {
-    if (isFreshCheckTime(deed.checkedAt, now)) {
+    if (isFreshCheckTime(deed.checkedAt, now) && twoSourcesAgreed(ownership)) {
       return {
         key: 'registry-behind',
         badge: 'Holder on Bitcoin · record catching up',

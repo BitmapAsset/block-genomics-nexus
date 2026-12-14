@@ -323,11 +323,12 @@ export function resolveDeedOwnership(
     const failedSince =
       held.address !== null &&
       checkFailed &&
-      (!held.checkedAt || !a.checkedAt || Date.parse(a.checkedAt) > Date.parse(held.checkedAt));
+      (!held.checkedAt || !a.checkedAt || Date.parse(a.checkedAt) >= Date.parse(held.checkedAt));
     const address = failedSince ? null : held.address;
     const pending = held.pending;
     // If a cached holder is newer than an older failure in availability, the
-    // failure has been superseded by the newer agreement.
+    // failure has been superseded by the newer agreement. The failed check's
+    // sources are not the agreement's, so none are carried.
     const supersededFailure = address !== null && checkFailed;
     return {
       ...base,
@@ -341,7 +342,6 @@ export function resolveDeedOwnership(
             unavailableSince: null,
             lastVerifiedAt: a.lastVerifiedAt ?? held.checkedAt ?? null,
             ...(a.lastVerifiedOwner !== undefined ? { lastVerifiedOwner: a.lastVerifiedOwner } : {}),
-            ...(a.sources !== undefined ? { sources: a.sources } : {}),
           }
         : {
             chain: a.chain,

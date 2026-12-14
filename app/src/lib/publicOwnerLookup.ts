@@ -27,6 +27,7 @@
  */
 
 import { getInscriptionOwner } from '@/lib/ownership-sync';
+import { onInscriptionOwnerInvalidated } from '@/lib/onchain/owner-freshness';
 
 const TTL_MS = 5 * 60 * 1000;
 
@@ -58,6 +59,13 @@ type Entry = { address: string | null; ts: number };
 
 const cache = new Map<string, Entry>();
 const inFlight = new Set<string>();
+
+// An invalidated observation (a processed transfer) drops the rendered holder too.
+if (typeof onInscriptionOwnerInvalidated === 'function') {
+  onInscriptionOwnerInvalidated((id) => {
+    cache.delete(id);
+  });
+}
 
 /** Test seam — resets module state between cases. */
 export function __resetPublicOwnerLookup(): void {
