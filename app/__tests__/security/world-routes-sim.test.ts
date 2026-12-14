@@ -36,6 +36,13 @@ jest.mock('@/lib/prisma', () => {
   client.__events = events;
   client.$transaction = async (arg: any) =>
     typeof arg === 'function' ? events.$transaction((etx: any) => arg({ ...client, $executeRaw: etx.$executeRaw })) : memTx(arg);
+  // A healthy limiter store that never limits. Without a $queryRaw the durable
+  // limiter saw a store failure on every call, and session-start / session-verify
+  // now fall back to 10 per minute per key instead of allowing everything.
+  const { memoryRateLimiter } = require('../helpers/rate-limit-memory');
+  const limiter = memoryRateLimiter();
+  limiter.setMode('unlimited');
+  client.$queryRaw = limiter.$queryRaw;
   return { __esModule: true, default: client, prisma: client };
   /* eslint-enable @typescript-eslint/no-require-imports, @typescript-eslint/no-explicit-any */
 });

@@ -31,6 +31,14 @@ import {
   GENERIC_SERVER_ERROR,
 } from '@/lib/api-helpers';
 
+/** The mocked NextResponse.json result, typed for the error() cases. */
+type MockRes = {
+  body: { success: boolean; error: string; requestId?: string };
+  status: number;
+  headers: Record<string, string>;
+};
+const asRes = (r: unknown) => r as MockRes;
+
 // `process.env.NODE_ENV` is typed readonly, but these cases need to observe
 // real production behaviour rather than a stubbed flag.
 function setNodeEnv(value: string | undefined) {
@@ -92,13 +100,13 @@ describe('api-helpers', () => {
           const origEnv = process.env.NODE_ENV;
           setNodeEnv(env);
           try {
-            const res = error('connect ECONNREFUSED db.internal:5432', 500) as any;
+            const res = asRes(error('connect ECONNREFUSED db.internal:5432', 500));
             expect(res.status).toBe(500);
             expect(res.body.success).toBe(false);
             expect(res.body.error).toBe(GENERIC_SERVER_ERROR);
             expect(JSON.stringify(res.body)).not.toContain('ECONNREFUSED');
             expect(typeof res.body.requestId).toBe('string');
-            expect(res.body.requestId.length).toBeGreaterThanOrEqual(8);
+            expect(String(res.body.requestId).length).toBeGreaterThanOrEqual(8);
             expect(res.headers['X-Request-Id']).toBe(res.body.requestId);
           } finally {
             setNodeEnv(origEnv);
@@ -108,7 +116,7 @@ describe('api-helpers', () => {
 
       it('logs the real message under the same request id', () => {
         const cause = new Error('relation "Secret" does not exist');
-        const res = error('relation "Secret" does not exist', 500, { cause }) as any;
+        const res = asRes(error('relation "Secret" does not exist', 500, { cause }));
         expect(errSpy).toHaveBeenCalledTimes(1);
         const [tag, line] = errSpy.mock.calls[0];
         expect(tag).toBe('[api-error]');
@@ -124,14 +132,14 @@ describe('api-helpers', () => {
       });
 
       it('gives every failure its own request id', () => {
-        const a = error('x', 500) as any;
-        const b = error('x', 500) as any;
+        const a = asRes(error('x', 500));
+        const b = asRes(error('x', 500));
         expect(a.body.requestId).not.toBe(b.body.requestId);
       });
 
       it('masks 502, 503 and 504 the same way', () => {
         for (const status of [502, 503, 504]) {
-          const res = error('upstream said: token=abc', status) as any;
+          const res = asRes(error('upstream said: token=abc', status));
           expect(res.status).toBe(status);
           expect(res.body.error).toBe(GENERIC_SERVER_ERROR);
         }
@@ -139,7 +147,7 @@ describe('api-helpers', () => {
 
       it('keeps a deliberate caller-facing 5xx message with expose, plus a request id', () => {
         const msg = 'On-chain ownership could not be confirmed right now. Retry shortly.';
-        const res = error(msg, 503, { expose: true }) as any;
+        const res = asRes(error(msg, 503, { expose: true }));
         expect(res.status).toBe(503);
         expect(res.body).toEqual({ success: false, error: msg, requestId: res.body.requestId });
         expect(typeof res.body.requestId).toBe('string');
@@ -150,7 +158,7 @@ describe('api-helpers', () => {
 
     it('leaves a 4xx body exactly as before (no request id, no log)', () => {
       const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
-      const res = error('Block height must be a positive integer', 400) as any;
+      const res = asRes(error('Block height must be a positive integer', 400));
       expect(res.body).toEqual({ success: false, error: 'Block height must be a positive integer' });
       expect(errSpy).not.toHaveBeenCalled();
       errSpy.mockRestore();
