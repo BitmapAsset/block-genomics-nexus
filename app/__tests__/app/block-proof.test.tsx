@@ -1,0 +1,364 @@
+/**
+ * @jest-environment jsdom
+ */
+
+/**
+ * "Check it yourself" page (/block/<height>/proof). Fixtures come from the
+ * loader's own pure functions (`resolveDeedOwnership`, `resolveOwnership`,
+ * `generateGenome`), so every state here is one the server can produce:
+ *   - each state's rows and labels (agreeing, one source, sources disagree,
+ *     stale, registry behind, no deed, unclaimed, Bitcoin unreachable);
+ *   - green only on the reducer's fresh-agreement states, only on the holder row;
+ *   - the genome command, run through node's crypto, gives the value shown;
+ *   - copy buttons copy the exact command; one [data-primary];
+ *   - the deed card links here only with the flag on; unmined heights 404.
+ */
+
+jest.mock('@/lib/prisma', () => ({ __esModule: true, default: {} }));
+
+const mockAboveTip = jest.fn();
+jest.mock('@/lib/block-summary', () => ({ isAboveTip: (h: number) => mockAboveTip(h) }));
+class NotFound extends Error {}
+jest.mock('next/navigation', () => ({
+  notFound: () => {
+    throw new NotFound('NEXT_NOT_FOUND');
+  },
+}));
+
+import { createHash } from 'crypto';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { act, fireEvent, render } from '@testing-library/react';
+import ProofPage from '@/app/(site)/block/[height]/proof/page';
+import ProofView from '@/app/(site)/block/[height]/proof/proof-view';
+import CheckIt from '@/app/(site)/block/[height]/proof/check-it';
+import { proofRows, type ProofRow } from '@/app/(site)/block/[height]/proof/proof-rows';
+import { showProofLink } from '@/app/(site)/block/[height]/proof/proof-flag';
+import DeedCard from '@/app/(site)/block/[height]/deed-card';
+import { deedStatus } from '@/app/(site)/block/[height]/deed-status';
+import { resolveDeedOwnership, resolveOwnership, type BlockOwnership, type BlockPageData } from '@/lib/blockPageData';
+import type { BlockGuardianView } from '@/lib/blockGuardian';
+import type { CanonicalDeed } from '@/lib/onchain/deed';
+import type { QuorumReason } from '@/lib/onchain/owner-freshness';
+import { generateGenome } from '@/lib/genome-utils';
+
+const NOW = Date.UTC(2026, 11, 14, 12, 0, 0);
+const HEIGHT = 720143;
+const DEED = '314c9f1602a18b54feecc0eca8e5724eea938b57f53df1921743dfb5b5152de5i0';
+const BLOCK_HASH = '00000000000000000009c7198c5f2f2f798a15212a6166efc35403bbf6859edf';
+const HOLDER = 'bc1pold0wner000000000000000000000000000000000000000000000000001';
+const BUYER = 'bc1pnewbuyer00000000000000000000000000000000000000000000000000002';
+const OUT_TX = 'ab'.repeat(32);
+const SOURCES = ['esplora:mempool.space', 'esplora:blockstream.info'];
+const iso = (ms: number) => new Date(ms).toISOString();
+
+const canonical: CanonicalDeed = {
+  height: HEIGHT,
+  inscriptionId: DEED,
+  ruleId: 'test-rule',
+  verdict: 'canonical',
+  resolvedAt: iso(NOW),
+  source: 'pin',
+};
+
+interface Opts {
+  record: string | null;
+  holder: string | null;
+  heldAt: number;
+  satpoint: string | null;
+  chain: 'ok' | 'unavailable';
+  reason: QuorumReason;
+  checkedAt: number;
+  lastVerifiedOwner: string | null;
+}
+
+function owned(over: Partial<Opts> = {}): BlockOwnership {
+  const o: Opts = {
+    record: HOLDER,
+    holder: HOLDER,
+    heldAt: NOW - 60_000,
+    satpoint: `${OUT_TX}:1:0`,
+    chain: 'ok',
+    reason: 'agreed',
+    checkedAt: NOW - 60_000,
+    lastVerifiedOwner: HOLDER,
+    ...over,
+  };
+  return resolveDeedOwnership(
+    { ownerAddress: o.record, inscriptionId: DEED },
+    canonical,
+    () => ({ address: o.holder, pending: false, checkedAt: iso(o.heldAt), ...(o.satpoint ? { satpoint: o.satpoint } : {}) }),
+    () => ({
+      chain: o.chain,
+      checkedAt: iso(o.checkedAt),
+      lastVerifiedAt: o.lastVerifiedOwner ? iso(o.heldAt) : null,
+      unavailableSince: o.chain === 'unavailable' ? iso(o.checkedAt) : null,
+      quorumReason: o.reason,
+      lastVerifiedOwner: o.lastVerifiedOwner,
+      sources: SOURCES,
+    }),
+  );
+}
+
+const chain = {
+  height: HEIGHT,
+  hash: BLOCK_HASH,
+  timestamp: 1643005950,
+  txCount: 3,
+  size: 1000,
+  genome: generateGenome(BLOCK_HASH).sequence,
+};
+
+function pageData(ownership: BlockOwnership, over: Partial<BlockPageData> = {}): BlockPageData {
+  return {
+    height: HEIGHT,
+    claimed: true,
+    label: null,
+    ownership,
+    objects: [],
+    objectCount: 0,
+    parcels: [],
+    parcelCount: 0,
+    experiences: [],
+    experienceCount: 0,
+    chain,
+    market: null,
+    degraded: false,
+    ...over,
+  };
+}
+
+const noGuardian: BlockGuardianView = { guardian: null, handle: null, degraded: false };
+
+function view(data: BlockPageData) {
+  const status = data.claimed ? deedStatus(data.ownership, NOW) : null;
+  const rows = proofRows(data, noGuardian, status);
+  const html = renderToStaticMarkup(<ProofView data={data} guardian={noGuardian} status={status} />);
+  return { status, rows, html };
+}
+
+const labels = (rows: ProofRow[]) => Object.fromEntries(rows.map((r) => [r.id, r.label]));
+const row = (rows: ProofRow[], id: ProofRow['id']) => rows.find((r) => r.id === id) as ProofRow;
+const count = (s: string, needle: string) => s.split(needle).length - 1;
+
+function expectNoGreen(html: string) {
+  expect(html).not.toContain('data-tone="ok"');
+  expect(html).not.toContain('text-ok-text');
+  expect(html).not.toContain('bg-success');
+  expect(html.toLowerCase()).not.toContain('#2ee59d');
+}
+
+const STATES: Array<[string, () => BlockPageData]> = [
+  ['agreeing', () => pageData(owned())],
+  ['one source', () => pageData(owned({ chain: 'unavailable', reason: 'one_source', checkedAt: NOW - 10_000 }))],
+  ['sources disagree', () => pageData(owned({ chain: 'unavailable', reason: 'disputed', checkedAt: NOW - 10_000 }))],
+  ['stale', () => pageData(owned({ heldAt: NOW - 20 * 60_000, checkedAt: NOW - 20 * 60_000 }))],
+  ['registry behind', () => pageData(owned({ holder: BUYER, lastVerifiedOwner: BUYER }))],
+  [
+    'no deed',
+    () =>
+      pageData(
+        resolveDeedOwnership(
+          { ownerAddress: HOLDER, inscriptionId: null },
+          { ...canonical, inscriptionId: null, verdict: 'none', source: 'resolver' },
+          () => ({ address: null, pending: false }),
+          () => ({ chain: 'unchecked', checkedAt: null, lastVerifiedAt: null, unavailableSince: null }),
+        ),
+      ),
+  ],
+  ['unclaimed', () => pageData(resolveOwnership(null, null), { claimed: false })],
+  ['bitcoin unreachable for block facts', () => pageData(resolveOwnership(null, null), { claimed: false, chain: null })],
+];
+
+describe('proof page rows and labels', () => {
+  it('claimed and agreeing: every row with its label, holder green from two sources', () => {
+    const { status, rows, html } = view(pageData(owned()));
+    expect(status?.key).toBe('verified');
+    expect(labels(rows)).toEqual({
+      block: 'on-bitcoin',
+      'deed-text': 'on-bitcoin',
+      'deed-first': 'site-record',
+      holder: 'two-sources',
+      genome: 'computed',
+      record: 'site-record',
+      guardian: 'site-record',
+    });
+    const holder = row(rows, 'holder');
+    expect(holder.value).toBe(HOLDER);
+    expect(holder.tone).toBe('verified');
+    expect(holder.detail).toContain('mempool.space and blockstream.info agreed at 2026-12-14 11:59 UTC');
+    expect(row(rows, 'record').detail).toContain('Matches');
+    expect(count(html, 'data-tone="ok"')).toBe(1);
+    expect(html).toMatch(/data-testid="proof-row-holder"[^>]*data-tone="verified"/);
+  });
+
+  it('the holder row checks the output on both hosts and says what "spent":true means', () => {
+    const holder = row(view(pageData(owned())).rows, 'holder');
+    const commands = holder.checks.flatMap((c) => (c.kind === 'command' ? [c] : []));
+    expect(commands.map((c) => c.command)).toEqual([
+      `curl -s https://mempool.space/api/address/${HOLDER}/utxo | grep -o '"txid":"${OUT_TX}","vout":1'`,
+      `curl -s https://blockstream.info/api/address/${HOLDER}/utxo | grep -o '"txid":"${OUT_TX}","vout":1'`,
+      `curl -s https://mempool.space/api/tx/${OUT_TX}/outspend/1`,
+      `curl -s https://blockstream.info/api/tx/${OUT_TX}/outspend/1`,
+    ]);
+    expect(commands[2].expect).toBe('{"spent":false}');
+    expect(holder.note).toContain('This checks where the deed sits now');
+    expect(holder.note).toContain('"spent":true');
+  });
+
+  it('without a satpoint beside the holder, the holder row offers no command', () => {
+    const holder = row(view(pageData(owned({ satpoint: null }))).rows, 'holder');
+    expect(holder.label).toBe('two-sources');
+    expect(holder.checks.every((c) => c.kind === 'link')).toBe(true);
+  });
+
+  it('one source only: no holder confirmed, last agreed holder, amber, never green', () => {
+    const { status, rows, html } = view(STATES[1][1]());
+    expect(status?.key).toBe('unreachable');
+    const holder = row(rows, 'holder');
+    expect(holder.label).toBe('site-record');
+    expect(holder.tone).toBe('outage');
+    expect(holder.value).toBe(HOLDER);
+    expect(holder.detail).toContain('Only one Bitcoin source answered');
+    expect(holder.detail).toContain('Last time two sources agreed (2026-12-14 11:59 UTC)');
+    expectNoGreen(html);
+  });
+
+  it('two sources disagreeing: amber, says so, never green', () => {
+    const { status, rows, html } = view(STATES[2][1]());
+    expect(status?.key).toBe('holder-disputed');
+    expect(row(rows, 'holder').detail).toContain('do not agree');
+    expect(row(rows, 'holder').tone).toBe('outage');
+    expectNoGreen(html);
+  });
+
+  it('stale agreement: last agreed holder with its time, neutral, never green', () => {
+    const { status, rows, html } = view(STATES[3][1]());
+    expect(status?.key).toBe('stale');
+    const holder = row(rows, 'holder');
+    expect(holder.label).toBe('site-record');
+    expect(holder.tone).toBe('neutral');
+    expect(holder.value).toBe(HOLDER);
+    expect(holder.detail).toContain('out of date (2026-12-14 11:40 UTC)');
+    expectNoGreen(html);
+  });
+
+  it('two sources agree on a holder the record does not have: holder green, record catching up (not green)', () => {
+    const { status, rows, html } = view(STATES[4][1]());
+    expect(status?.key).toBe('registry-behind');
+    expect(row(rows, 'holder').value).toBe(BUYER);
+    expect(row(rows, 'holder').tone).toBe('verified');
+    const record = row(rows, 'record');
+    expect(record.value).toBe(HOLDER);
+    expect(record.tone).toBe('neutral');
+    expect(record.detail).toContain('Record catching up');
+    expect(count(html, 'data-tone="ok"')).toBe(1);
+  });
+
+  it('no deed: says so, no holder row, never green', () => {
+    const { rows, html } = view(STATES[5][1]());
+    expect(rows.map((r) => r.id)).toEqual(['block', 'deed-first', 'genome', 'record', 'guardian']);
+    expect(row(rows, 'deed-first').detail).toContain('found no 720143.bitmap inscription');
+    expectNoGreen(html);
+  });
+
+  it('unclaimed: Bitcoin rows only plus the guardian line, nothing about a holder', () => {
+    const { rows, html } = view(STATES[6][1]());
+    expect(rows.map((r) => r.id)).toEqual(['block', 'deed-first', 'genome', 'guardian']);
+    expect(row(rows, 'deed-first').detail).toContain('says nothing about who holds it on Bitcoin');
+    expect(row(rows, 'deed-first').checks).toEqual([]);
+    expectNoGreen(html);
+  });
+
+  it('Bitcoin unreachable for block facts: no hash or genome shown, the commands still work', () => {
+    const { rows } = view(STATES[7][1]());
+    expect(row(rows, 'block').value).toBeNull();
+    const genome = row(rows, 'genome');
+    expect(genome.value).toBeNull();
+    expect(genome.checks).toEqual([
+      {
+        kind: 'command',
+        command: `printf 'block-genomics:%s' "$(curl -s https://mempool.space/api/block-height/${HEIGHT})" | shasum -a 256`,
+        expect: 'the genome',
+      },
+    ]);
+  });
+
+  it.each(STATES)('%s: every Bitcoin and two-source row has something to check, one [data-primary]', (_n, make) => {
+    const { rows, html } = view(make());
+    for (const r of rows) {
+      if (r.label === 'on-bitcoin' || r.label === 'two-sources' || r.label === 'computed') {
+        expect(r.checks.length).toBeGreaterThan(0);
+      }
+    }
+    expect(count(html, 'data-primary=""')).toBe(1);
+    expect(html).toContain('What this page cannot prove');
+    expect(html).not.toMatch(/trustless|unhackable|verified forever|whitepaper/i);
+  });
+});
+
+describe('the genome command reproduces the value shown', () => {
+  it('runs the command recipe through node crypto and gets the rendered genome', () => {
+    const { rows, html } = view(pageData(owned()));
+    const genome = row(rows, 'genome');
+    const check = genome.checks[0];
+    if (check.kind !== 'command') throw new Error('expected a command');
+    const m = /^printf 'block-genomics:%s' ([0-9a-f]{64}) \| shasum -a 256$/.exec(check.command);
+    expect(m).not.toBeNull();
+    const computed = createHash('sha256').update(`block-genomics:${(m as RegExpExecArray)[1]}`).digest('hex');
+    expect(genome.value).toBe(computed);
+    expect(check.expect).toBe(`${computed}  -`);
+    expect(html).toContain(computed);
+    expect(genome.detail).toContain('Bitcoin does not store it');
+  });
+});
+
+describe('copy buttons', () => {
+  it('copy the exact command', async () => {
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const holder = row(view(pageData(owned())).rows, 'holder');
+    const commands = holder.checks.flatMap((c) => (c.kind === 'command' ? [c.command] : []));
+    const { getAllByRole } = render(<CheckIt checks={holder.checks} note={holder.note} />);
+    const buttons = getAllByRole('button', { name: 'Copy command' });
+    expect(buttons).toHaveLength(commands.length);
+    for (const b of buttons) {
+      await act(async () => {
+        fireEvent.click(b);
+      });
+    }
+    expect(writeText.mock.calls.map((c) => c[0])).toEqual(commands);
+  });
+});
+
+describe('link from the block page', () => {
+  const saved = process.env.NEXT_PUBLIC_PROOF_PAGE;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.NEXT_PUBLIC_PROOF_PAGE;
+    else process.env.NEXT_PUBLIC_PROOF_PAGE = saved;
+  });
+
+  it('is off by default and on with ?proof=1 or the build flag', () => {
+    delete process.env.NEXT_PUBLIC_PROOF_PAGE;
+    expect(showProofLink(undefined)).toBe(false);
+    expect(showProofLink({})).toBe(false);
+    expect(showProofLink({ proof: '0' })).toBe(false);
+    expect(showProofLink({ proof: '1' })).toBe(true);
+    process.env.NEXT_PUBLIC_PROOF_PAGE = '1';
+    expect(showProofLink(undefined)).toBe(true);
+  });
+
+  it('the deed card shows the link only when asked', () => {
+    const data = pageData(owned());
+    const status = deedStatus(data.ownership, NOW);
+    expect(renderToStaticMarkup(<DeedCard data={data} status={status} now={NOW} />)).not.toContain('deed-proof-link');
+    const on = renderToStaticMarkup(<DeedCard data={data} status={status} now={NOW} proofLink />);
+    expect(on).toContain('href="/block/720143/proof"');
+  });
+});
+
+describe('unmined height', () => {
+  it('is a 404 like the block page', async () => {
+    mockAboveTip.mockResolvedValue(true);
+    await expect(ProofPage({ params: Promise.resolve({ height: '999999999' }) })).rejects.toBeInstanceOf(NotFound);
+  });
+});

@@ -225,8 +225,12 @@ function holderRow(data: BlockPageData, status: DeedStatus | null): ProofRow | n
     };
   }
 
-  const last = lastRecordedOwner(ownership);
-  const lastAt = ownership.availability?.lastVerifiedAt ?? null;
+  // Stale: the holder shown is the last agreement, past its freshness window.
+  const last = key === 'stale' ? ownership.onChainOwner : lastRecordedOwner(ownership);
+  const lastAt =
+    key === 'stale'
+      ? ownership.deed?.checkedAt ?? ownership.availability?.lastVerifiedAt ?? null
+      : ownership.availability?.lastVerifiedAt ?? null;
   const lastLine = last
     ? ` Last time two sources agreed${lastAt ? ` (${formatChainTime(lastAt)})` : ''} they named the address shown.`
     : '';
