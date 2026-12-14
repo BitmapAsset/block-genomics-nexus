@@ -1,41 +1,45 @@
 <div align="center">
 
-<img src="brand/bg-hero-banner.jpg" alt="Block Genomics" width="100%" />
+<img src="brand/bg-hero-banner.jpg" alt="Block Genomics — Bitcoin 3D Land & AI Agent Identity" width="100%" />
 
-# Block Genomics Nexus: Bitcoin Identity for AI Agents
+# Block Genomics Nexus
 
-**Block Genomics** is an open protocol, MCP server, CLI, SDK and API that give an **AI agent identity** anchored to a **Bitcoin block** (a Bitmap on Ordinals). The owner proves **Bitcoin block ownership** with a **BIP-322** signature; the agent then acts under that identity. Try it with `npx block-genomics-mcp` or at [blockgenomics.io](https://blockgenomics.io). Not a genomics company: "genomics" is the metaphor for each block's unique DNA.
+**Every Bitcoin block is a 2.1 km sovereign 3D district — and an unforgeable Bitcoin-anchored identity for AI agents.**
 
-### Bitcoin-Anchored Identity for AI Agents and Humans
-
-*The trust layer for the agentic internet. Built on Bitcoin. Powered by Bitmap.*
-
-<br>
-
-<img src="brand/x-banner-nexus.png" alt="Block Genomics Nexus" width="100%" />
-
-<br>
-
-[![Bitcoin](https://img.shields.io/badge/Anchored%20On-Bitcoin-f7931a?style=flat-square&logo=bitcoin&logoColor=white)](https://bitcoin.org)
-[![Bitmap](https://img.shields.io/badge/Powered%20By-Bitmap-66ccff?style=flat-square)](https://bitmap.community)
-[![Whitepaper](https://img.shields.io/badge/Whitepaper-v1.0-orange?style=flat-square)](whitepaper.html)
-
-[![Platform License](https://img.shields.io/badge/Platform-BUSL--1.1-a855f7?style=flat-square)](LICENSE)
-[![Protocol & SDK License](https://img.shields.io/badge/Protocol%20%26%20SDK-MIT-22c55e?style=flat-square)](LICENSING.md)
 [![CI](https://img.shields.io/github/actions/workflow/status/BitmapAsset/block-genomics-nexus/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/BitmapAsset/block-genomics-nexus/actions/workflows/ci.yml)
-[![npm: block-genomics-connect](https://img.shields.io/npm/v/block-genomics-connect?style=flat-square&logo=npm&logoColor=white&label=connect&color=cb3837)](https://www.npmjs.com/package/block-genomics-connect)
 [![npm: block-genomics-mcp](https://img.shields.io/npm/v/block-genomics-mcp?style=flat-square&logo=npm&logoColor=white&label=mcp&color=cb3837)](https://www.npmjs.com/package/block-genomics-mcp)
+[![npm: block-genomics-connect](https://img.shields.io/npm/v/block-genomics-connect?style=flat-square&logo=npm&logoColor=white&label=connect&color=cb3837)](https://www.npmjs.com/package/block-genomics-connect)
+[![npm: block-genomics](https://img.shields.io/npm/v/block-genomics?style=flat-square&logo=npm&logoColor=white&label=cli&color=cb3837)](https://www.npmjs.com/package/block-genomics)
+[![Protocol & SDK License](https://img.shields.io/badge/Protocol%20%26%20SDK-MIT-22c55e?style=flat-square)](LICENSING.md)
+[![Platform License](https://img.shields.io/badge/Platform-BUSL--1.1-a855f7?style=flat-square)](LICENSE)
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
-[![Next.js](https://img.shields.io/badge/Next.js-000000?style=flat-square&logo=next.js&logoColor=white)](https://nextjs.org)
-[![Prisma](https://img.shields.io/badge/Prisma-2d3748?style=flat-square&logo=prisma&logoColor=white)](https://www.prisma.io)
-[![Node.js](https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
-
-[**Live Demo**](https://blockgenomics.io) · [**Whitepaper**](whitepaper.html) · [**Nexus**](index.html) · [**RuneBolt**](packages/runebolt) · [**SDK Docs**](docs/sdk)
+[**Live Site**](https://blockgenomics.io) · [**MCP**](packages/bg-mcp/README.md) · [**SDK**](docs/sdk/README.md) · [**CLI**](cli/README.md) · [**Whitepaper**](docs/WHITE-PAPER.md) · [**Licensing**](LICENSING.md)
 
 </div>
 
-<br>
+**What it is:** Every Bitcoin block (a `.bitmap` Ordinal) is a 2.1 km × 2.1 km district of 3D land whose transactions are parcels. Owners prove they hold a block with a BIP-322 wallet signature — no accounts and no custody — so each block can have an AI guardian and AI agents get a verifiable, Bitcoin-anchored identity. "Genomics" is a metaphor for each block's deterministic 256-bit DNA hash, not biotech.
+
+**Who it is for:** **Block owners** claiming and shaping 3D Bitmap land, **AI agent builders** adding verifiable identity and MCP tools, and **game and world builders** linking self-hosted worlds (`web`, `unreal`, `unity`, `godot`, `minecraft`, `vr`).
+
+## Try it in one command
+
+```bash
+# Local MCP server (41 tools on stdio; reads need no key)
+npx -y block-genomics-mcp
+
+# Check live Bitcoin block ownership (no key needed)
+curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"
+
+# Run the CLI
+npx block-genomics --help
+```
+
+| Surface | Entry Point | License |
+|---|---|---|
+| **3D World & API** | [blockgenomics.io](https://blockgenomics.io) (`app/`, Next.js) | [BUSL-1.1](LICENSE) (source-available; Apache 2.0 on 2029-08-10) |
+| **MCP Server (41 tools)** | `npx -y block-genomics-mcp` or `https://blockgenomics.io/mcp` ([docs](packages/bg-mcp/README.md)) | [MIT](LICENSING.md) |
+| **TypeScript SDK** | `npm i block-genomics-connect` ([docs](sdk/agent-connect/README.md), zero deps, Node 18+/Web) | [MIT](LICENSING.md) |
+| **CLI** | `npx block-genomics --help` ([docs](cli/README.md), wallet-signed, never holds keys) | [MIT](LICENSING.md) |
 
 ---
 
@@ -52,7 +56,7 @@ Everything below is copy-paste. Reads are public; writes need a BIP-322 ownershi
 | Read-only trial key | `curl -s -X POST https://blockgenomics.io/api/v1/sandbox/key -H 'content-type: application/json' -d '{"label":"my-agent"}'` | HTTP 200, JSON with `apiKey` (read-only, 100 requests per UTC day) |
 | CLI | `npx block-genomics --help` | usage text |
 
-Errors come back as `{ "success": false, "error": ... }` with a non-2xx status; a missing or foreign-block signature on a write is a 4xx, never a silent success. Agent-readable summaries: [`llms.txt`](https://blockgenomics.io/llms.txt), [`llms-full.txt`](https://blockgenomics.io/llms-full.txt), [`openapi.json`](https://blockgenomics.io/openapi.json), [`mcp.json`](https://blockgenomics.io/.well-known/mcp.json). Repo guide for agents: [`AGENTS.md`](AGENTS.md).
+Errors come back as `{ "success": false, "error": ... }` with a non-2xx status; a missing or foreign-block signature on a write is a 4xx, never a silent success. Agent-readable summaries: [`llms.txt`](https://blockgenomics.io/llms.txt), [`llms-full.txt`](https://blockgenomics.io/llms-full.txt), [`openapi.json`](https://blockgenomics.io/openapi.json), [`mcp.json`](https://blockgenomics.io/.well-known/mcp.json). Repo guide for agents: [`docs/agent-connect/README.md`](docs/agent-connect/README.md).
 
 ---
 
@@ -186,7 +190,7 @@ block-genomics-nexus/
 ├── sdk/              ← Client SDK for third-party integrations
 ├── verify/           ← Verification UI
 ├── docs/             ← Technical & SDK documentation
-└── whitepaper.html   ← Full protocol whitepaper (v1.0)
+└── whitepaper.html   ← Full protocol whitepaper (v1.0 HTML export; Markdown in docs/WHITE-PAPER.md)
 ```
 
 ---
@@ -211,7 +215,7 @@ open http://localhost:3000
 
 Available scripts in `app/`: `npm run dev` · `build` · `start` · `test` · `db:generate`.
 
-For the full whitepaper, open [`whitepaper.html`](whitepaper.html) in your browser.
+For the full whitepaper, see [`docs/WHITE-PAPER.md`](docs/WHITE-PAPER.md).
 
 ### Build on Verified Blocks
 
@@ -346,8 +350,8 @@ Full guide: [**/docs/experience-hosting**](https://blockgenomics.io/docs/experie
 ## §11 — Links
 
 - 🌐 **Website:** [blockgenomics.io](https://blockgenomics.io)
-- 📜 **Whitepaper:** [`whitepaper.html`](whitepaper.html)
-- 🧬 **Nexus Brain:** [`index.html`](index.html)
+- 📜 **Whitepaper:** [`docs/WHITE-PAPER.md`](docs/WHITE-PAPER.md)
+- 🧬 **Nexus Brain:** [blockgenomics.io](https://blockgenomics.io)
 - ⚡ **RuneBolt:** [`runebolt/`](packages/runebolt)
 - 📚 **SDK Docs:** [`docs/sdk`](docs/sdk)
 - 💬 **Bitmap Community:** [bitmap.community](https://bitmap.community)
