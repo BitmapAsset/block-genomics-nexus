@@ -145,6 +145,30 @@ describe('api-helpers', () => {
         }
       });
 
+      // Round 2: error() runs inside a route's catch block, so its logging must not throw.
+      it.each([
+        ['a null-prototype object', () => Object.create(null)],
+        ['a throwing toString', () => ({ toString: () => { throw new Error('boom'); } })],
+        ['an Error with a non-string message', () => Object.assign(new Error('x'), { message: { toString: () => { throw new Error('boom'); } }, stack: undefined })],
+        ['a Proxy whose getters throw', () => new Proxy({}, { get: () => { throw new Error('trap'); }, getPrototypeOf: () => { throw new Error('trap'); } })],
+      ])('still answers the generic 500 when the cause is %s', (_label, make) => {
+        const res = asRes(error('db failed', 500, { cause: make() }));
+        expect(res.status).toBe(500);
+        expect(res.body.error).toBe(GENERIC_SERVER_ERROR);
+        expect(typeof res.body.requestId).toBe('string');
+        expect(errSpy).toHaveBeenCalledTimes(1);
+        expect(typeof JSON.parse(errSpy.mock.calls[0][1]).cause).toBe('string');
+      });
+
+      it('caps the logged cause and message at about 2,000 characters', () => {
+        const huge = 'Invalid `prisma.user.create()` invocation: ' + 'x'.repeat(10_000);
+        error(huge, 500, { cause: new Error(huge) });
+        const entry = JSON.parse(errSpy.mock.calls[0][1]);
+        expect(entry.cause.length).toBeLessThanOrEqual(2_050);
+        expect(entry.message.length).toBeLessThanOrEqual(2_050);
+        expect(entry.cause).toContain('chars]');
+      });
+
       it('keeps a deliberate caller-facing 5xx message with expose, plus a request id', () => {
         const msg = 'On-chain ownership could not be confirmed right now. Retry shortly.';
         const res = asRes(error(msg, 503, { expose: true }));

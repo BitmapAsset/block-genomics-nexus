@@ -9,6 +9,7 @@
  */
 import { NextResponse } from 'next/server';
 import { createLightningInvoice } from '@/lib/lightning';
+import { error } from '@/lib/api-helpers';
 import { enforceRateLimit } from '@/lib/api-rate-limit';
 import { authenticateSession, sessionTokenFromHeaders } from '@/lib/verified-sessions';
 
@@ -55,11 +56,10 @@ export async function POST(req: Request) {
     return NextResponse.json(result);
   } catch (e: unknown) {
     const errMessage = e instanceof Error ? e.message : undefined;
-    console.error('[Lightning invoice error]', errMessage);
-    const isConfig = errMessage?.includes('not configured');
-    return NextResponse.json(
-      { error: isConfig ? 'Lightning payments are being set up — check back soon!' : 'Failed to create Lightning invoice' },
-      { status: isConfig ? 503 : 500 }
-    );
+    // Both texts are literals; the 503 one is written for the caller.
+    if (errMessage?.includes('not configured')) {
+      return error('Lightning payments are being set up — check back soon!', 503, { expose: true, cause: e });
+    }
+    return error('Failed to create Lightning invoice', 500, { cause: e });
   }
 }

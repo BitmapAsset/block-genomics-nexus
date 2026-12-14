@@ -15,7 +15,8 @@
  *   2. If the store still fails, a bucket in SENSITIVE_RATE_LIMIT_BUCKETS (the
  *      sign-in and challenge paths an attacker would flood while the limiter
  *      table is down) falls back to a small in-memory fixed window per server
- *      instance: FALLBACK_LIMIT per FALLBACK_WINDOW_MS per key, in a map capped
+ *      instance: FALLBACK_LIMIT per FALLBACK_WINDOW_MS per key (or the bucket's
+ *      own rate per minute if lower, see fallbackLimitFor), in a map capped
  *      at FALLBACK_MAX_KEYS (oldest entry evicted first). Over it the caller
  *      gets the same 429 + Retry-After as from the durable limiter.
  *   3. Every other bucket (public reads, upstream budgets, sandbox quotas)
@@ -29,6 +30,7 @@
  */
 
 import prisma from '@/lib/prisma';
+import { safeErrorText } from '@/lib/safe-text';
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -77,21 +79,54 @@ export function bucketOf(key: string): string {
 const RETRYABLE_SQLSTATES = new Set(['40001', '40P01', '55P03']);
 
 /**
- * True for a lock timeout, serialization failure or deadlock, as Prisma reports
- * them for a raw query: the SQLSTATE in `code` or `meta.code` (P2010 raw query
- * failures carry it there), Prisma's own P2034 (write conflict or deadlock), or
- * the SQLSTATE / Postgres wording in the message. A pool timeout (P2024) or a
- * dead connection is not retried: a second try would only add load.
+ * The SQLSTATE as Prisma 6 prints it in a failed raw query's message. Both
+ * engines use one template; in @prisma/client 6.19.3, runtime/client.js:
+ *   new PrismaClientKnownRequestError(`Raw query failed. Code: \`${e.cause.originalCode ?? "N/A"}\`.
+ *     Message: \`${e.cause.originalMessage ?? ...}\``, "P2010", ...)
+ * e.g. "Raw query failed. Code: `40001`. Message: `could not serialize access due to concurrent update`".
+ * A bare 40001 elsewhere in a message (a port, an id) does not count.
+ */
+const RAW_QUERY_SQLSTATE = /Raw query failed\. Code: `(40001|40P01|55P03)`/;
+
+/** Postgres's own wording for the three (errcodes 40001, 40P01, 55P03 via lock_timeout). */
+const POSTGRES_RETRYABLE_TEXT = /could not serialize access|deadlock detected|canceling statement due to lock timeout/i;
+
+/**
+ * True for a lock timeout, serialization failure or deadlock: Prisma's P2034
+ * (write conflict or deadlock), the SQLSTATE in `code`, `meta.code` (engine P2010)
+ * or the driver adapter's `meta.driverAdapterError.cause.originalCode`, or the
+ * message in the two exact forms above. A pool timeout (P2024) or a dead
+ * connection is not retried: a second try would only add load. Never throws.
  */
 export function isRetryableLimiterError(e: unknown): boolean {
-  if (!e || typeof e !== 'object') return false;
-  const o = e as { code?: unknown; meta?: { code?: unknown } | null; message?: unknown };
-  if (o.code === 'P2034') return true;
-  for (const c of [o.code, o.meta?.code]) {
-    if (typeof c === 'string' && RETRYABLE_SQLSTATES.has(c)) return true;
+  try {
+    if (!e || typeof e !== 'object') return false;
+    const o = e as {
+      code?: unknown;
+      meta?: { code?: unknown; driverAdapterError?: { cause?: { originalCode?: unknown } } } | null;
+      message?: unknown;
+    };
+    if (o.code === 'P2034') return true;
+    for (const c of [o.code, o.meta?.code, o.meta?.driverAdapterError?.cause?.originalCode]) {
+      if (typeof c === 'string' && RETRYABLE_SQLSTATES.has(c)) return true;
+    }
+    const msg = typeof o.message === 'string' ? o.message : '';
+    return RAW_QUERY_SQLSTATE.test(msg) || POSTGRES_RETRYABLE_TEXT.test(msg);
+  } catch {
+    return false;
   }
-  const msg = typeof o.message === 'string' ? o.message : '';
-  return /\b(40001|40P01|55P03)\b|could not serialize access|deadlock detected|lock timeout/i.test(msg);
+}
+
+/**
+ * The fallback's per-key limit for one bucket: FALLBACK_LIMIT per minute, or the
+ * bucket's own durable rate per minute if that is lower (at least 1 when the
+ * durable limit allows anything, so a 5-per-hour bucket still lets one call a
+ * minute through instead of none).
+ */
+export function fallbackLimitFor(limit: number, windowMs: number): number {
+  if (!(limit > 0) || !(windowMs > 0)) return 0;
+  const perMinute = Math.floor((limit * FALLBACK_WINDOW_MS) / windowMs);
+  return Math.max(1, Math.min(FALLBACK_LIMIT, perMinute));
 }
 
 /** The in-memory fixed-window limiter used only while the durable store fails. */
@@ -141,24 +176,29 @@ function logStoreFailure(
   e: unknown,
   now: number
 ): void {
-  const last = lastLogByBucket.get(bucket);
-  if (last && now - last.at < FALLBACK_LOG_INTERVAL_MS) {
-    last.suppressed += 1;
-    return;
+  // Logging is best effort: rateLimitDurable promises never to throw.
+  try {
+    const last = lastLogByBucket.get(bucket);
+    if (last && now - last.at < FALLBACK_LOG_INTERVAL_MS) {
+      last.suppressed += 1;
+      return;
+    }
+    if (!last && lastLogByBucket.size >= 200) lastLogByBucket.clear();
+    lastLogByBucket.set(bucket, { at: now, suppressed: 0 });
+    console.warn(
+      '[rate-limit-db]',
+      JSON.stringify({
+        event: 'rate_limit_store_error',
+        bucket,
+        mode,
+        retried,
+        suppressedSinceLastLog: last?.suppressed ?? 0,
+        error: safeErrorText(e, 300),
+      })
+    );
+  } catch {
+    /* a log line is not worth a failed request */
   }
-  if (!last && lastLogByBucket.size >= 200) lastLogByBucket.clear();
-  lastLogByBucket.set(bucket, { at: now, suppressed: 0 });
-  console.warn(
-    '[rate-limit-db]',
-    JSON.stringify({
-      event: 'rate_limit_store_error',
-      bucket,
-      mode,
-      retried,
-      suppressedSinceLastLog: last?.suppressed ?? 0,
-      error: (e instanceof Error ? e.message : String(e)).slice(0, 300),
-    })
-  );
 }
 
 /** Tests only: forget the log throttle so each case sees its first log line. */
@@ -252,12 +292,13 @@ export async function rateLimitDurable(
   }
 
   logStoreFailure(bucket, 'fallback', retried, failure, now);
+  const fbLimit = fallbackLimitFor(limit, windowMs);
   const fb = (opts.fallback ?? defaultFallback).hit(key, now);
   const fbResetAt = fb.windowStart + FALLBACK_WINDOW_MS;
   return {
-    allowed: fb.count <= FALLBACK_LIMIT,
+    allowed: fb.count <= fbLimit,
     count: fb.count,
-    limit: FALLBACK_LIMIT,
+    limit: fbLimit,
     resetAt: fbResetAt,
     retryAfterSec: Math.max(1, Math.ceil((fbResetAt - now) / 1000)),
     degraded: 'fallback',

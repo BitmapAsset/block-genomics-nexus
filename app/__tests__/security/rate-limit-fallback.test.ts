@@ -31,6 +31,7 @@ import {
   FALLBACK_LIMIT,
   FALLBACK_MAX_KEYS,
   FALLBACK_LOG_INTERVAL_MS,
+  fallbackLimitFor,
   type RateCounter,
 } from '@/lib/rate-limit-db';
 import { enforceRateLimit, AUTH_VERIFY_LIMIT } from '@/lib/api-rate-limit';
@@ -283,5 +284,69 @@ describe('helpers', () => {
     expect(isRetryableLimiterError(new Error('relation "ApiRateLimit" does not exist'))).toBe(false);
     expect(isRetryableLimiterError(null)).toBe(false);
     expect(isRetryableLimiterError('40001')).toBe(false);
+  });
+});
+
+// ── Round 2 ────────────────────────────────────────────────────────────
+
+describe('never throws, whatever the store throws (round 2, point 1)', () => {
+  const oddValues: Array<[string, () => unknown]> = [
+    ['a null-prototype object', () => Object.create(null)],
+    ['an object whose toString throws', () => ({ toString: () => { throw new Error('boom'); } })],
+    ['an Error whose message is not a string', () => Object.assign(new Error('x'), { message: 40001 })],
+    ['an Error whose message getter throws', () => Object.defineProperty(new Error('x'), 'message', { get: () => { throw new Error('getter'); } })],
+    ['a Proxy whose every trap throws', () => new Proxy({}, { get: () => { throw new Error('trap'); }, getPrototypeOf: () => { throw new Error('trap'); } })],
+  ];
+  for (const [label, make] of oddValues) {
+    for (const key of ['challenge:192.0.2.40', 'v1-stats:ip:192.0.2.40']) {
+      it(`resolves when the store throws ${label} (${bucketOf(key)})`, async () => {
+        const counter: RateCounter = { hit: async () => { throw make(); } };
+        const r = await rateLimitDurable(key, 30, WINDOW, { now: T0, counter, fallback: createFallbackLimiter() });
+        expect(r.allowed).toBe(true);
+        expect(r.degraded).toBe(key.startsWith('challenge') ? 'fallback' : 'open');
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(typeof JSON.parse(warn.mock.calls[0][1]).error).toBe('string');
+      });
+    }
+  }
+});
+
+describe('retry matches the SQLSTATE only where Postgres or Prisma put it (round 2, point 4)', () => {
+  it('does not retry an unrelated error that happens to contain 40001', async () => {
+    for (const msg of ['connect ECONNREFUSED 10.0.0.5:40001', 'order 40001 not found', 'upstream answered 40P01 55P03']) {
+      expect(isRetryableLimiterError(new Error(msg))).toBe(false);
+      const counter = failingFirst(1, () => new Error(msg));
+      await rateLimitDurable('challenge:192.0.2.41', 30, WINDOW, { now: T0, counter, fallback: createFallbackLimiter() });
+      expect(counter.calls).toBe(1);
+    }
+  });
+
+  it('retries the message in the exact form Prisma prints, and the driver adapter code', () => {
+    // Template from @prisma/client 6.19.3 runtime/client.js (see RAW_QUERY_SQLSTATE).
+    const printed = 'Invalid `prisma.$queryRaw()` invocation:\n\n\nRaw query failed. Code: `40001`. Message: `could not serialize access due to concurrent update`';
+    expect(isRetryableLimiterError(new Error(printed))).toBe(true);
+    expect(isRetryableLimiterError({ code: 'P2010', meta: { driverAdapterError: { cause: { originalCode: '40P01' } } } })).toBe(true);
+    expect(isRetryableLimiterError({ code: 'P2010', meta: { code: '55P03' } })).toBe(true);
+    expect(isRetryableLimiterError(new Error('Raw query failed. Code: `23505`. Message: `duplicate key`'))).toBe(false);
+  });
+});
+
+describe('fallback never allows more than the bucket itself (round 2, point 7)', () => {
+  it('uses the lower of 10 per minute and the durable rate per minute', () => {
+    expect(fallbackLimitFor(30, 60_000)).toBe(10); // challenge, session-start
+    expect(fallbackLimitFor(20, 60_000)).toBe(10); // session-verify, v1-auth-verify-post
+    expect(fallbackLimitFor(3, 60_000)).toBe(3);
+    expect(fallbackLimitFor(12, 120_000)).toBe(6);
+    expect(fallbackLimitFor(5, 3_600_000)).toBe(1); // still one a minute, not none
+    expect(fallbackLimitFor(0, 60_000)).toBe(0);
+  });
+
+  it('refuses the 4th call in a minute for a sensitive bucket limited to 3 per minute', async () => {
+    const counter = alwaysThrows();
+    const fallback = createFallbackLimiter();
+    const seq = [];
+    for (let i = 0; i < 4; i++) seq.push(await rateLimitDurable('challenge:192.0.2.42', 3, WINDOW, { now: T0 + i, counter, fallback }));
+    expect(seq.map((r) => r.allowed)).toEqual([true, true, true, false]);
+    expect(seq[3]).toMatchObject({ limit: 3, degraded: 'fallback' });
   });
 });

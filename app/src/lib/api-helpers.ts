@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { verifyBip322 } from '@/lib/bip322';
+import { safeErrorText } from '@/lib/safe-text';
 
 interface SuccessResponse<T> {
   success: true;
@@ -35,10 +36,18 @@ export function newRequestId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+/**
+ * Cap for the logged message and cause. A Prisma validation error renders the
+ * call's arguments, request input included, after "Invalid `prisma.x.y()`
+ * invocation" (@prisma/client 6.19.3 runtime/library.js), so the cap applies to
+ * every cause, whatever it is.
+ */
+export const LOGGED_CAUSE_MAX = 2_000;
+
+/** Never throws: it runs inside a route's catch block. */
 function describeCause(cause: unknown): string | undefined {
   if (cause === undefined) return undefined;
-  if (cause instanceof Error) return cause.stack ?? `${cause.name}: ${cause.message}`;
-  return String(cause);
+  return safeErrorText(cause, LOGGED_CAUSE_MAX, { stack: true });
 }
 
 /**
@@ -74,16 +83,21 @@ export function error(message: string, status = 400, opts: ErrorOptions = {}): N
     return NextResponse.json({ success: false as const, error: message }, { status });
   }
   const requestId = newRequestId();
-  const entry = JSON.stringify({
-    event: 'api_error',
-    requestId,
-    status,
-    exposed: opts.expose === true,
-    message,
-    cause: describeCause(opts.cause),
-  });
-  if (opts.expose) console.warn('[api-error]', entry);
-  else console.error('[api-error]', entry);
+  // The log is best effort: error() runs inside a route's catch block and must not throw.
+  try {
+    const entry = JSON.stringify({
+      event: 'api_error',
+      requestId,
+      status,
+      exposed: opts.expose === true,
+      message: safeErrorText(message, LOGGED_CAUSE_MAX),
+      cause: describeCause(opts.cause),
+    });
+    if (opts.expose) console.warn('[api-error]', entry);
+    else console.error('[api-error]', entry);
+  } catch {
+    /* a log line is not worth a second failure */
+  }
   return NextResponse.json(
     { success: false as const, error: opts.expose ? message : GENERIC_SERVER_ERROR, requestId },
     { status, headers: { 'X-Request-Id': requestId } }
