@@ -99,6 +99,8 @@ let cachedAttestationKey: SystemKey | null = null;
 function getDoorAttestationKey(): SystemKey | null {
   const raw = process.env.BG_DOOR_ATTESTATION_KEY;
   if (raw !== cachedAttestationRaw) {
+    // Drop the old key first: if parsing the new value ever threw, no stale key would stay cached.
+    cachedAttestationKey = null;
     cachedAttestationRaw = raw;
     cachedAttestationKey = parseDoorAttestationKey(raw);
     if (raw && !cachedAttestationKey) {
@@ -694,6 +696,41 @@ class DoorGoneError extends Error {
   }
 }
 
+/** C0 controls, DEL and C1 controls, except the characters in `allowed`. */
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f]/g;
+/** A high surrogate not followed by a low one, or a low surrogate not preceded by a high one. */
+const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/** True when a string carries a control character (other than those in `allowed`) or a lone surrogate. */
+function hasForbiddenText(value: unknown, allowed = ''): boolean {
+  if (typeof value !== 'string') return false;
+  if (LONE_SURROGATE_RE.test(value)) return true;
+  for (const m of value.match(CONTROL_CHARS_RE) ?? []) {
+    if (!allowed.includes(m)) return true;
+  }
+  return false;
+}
+
+/** The pass fields the server reads (string ones), checked like the knock: none may carry control characters. */
+function passHasForbiddenText(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const obj = raw as Record<string, unknown>;
+  for (const field of ['doorId', 'visitorAddress', 'ownerAddress', 'passId', 'expiresAt'] as const) {
+    if (hasForbiddenText(obj[field])) return true;
+  }
+  return hasForbiddenText(obj.ownerSignature, '\t\n\r');
+}
+
+/**
+ * What the log keeps of a pass signature: the canonical base64 when it verified (an `owner_pass` visit), otherwise
+ * `sha256:<hex>` of its UTF-8 bytes as sent. Small, and still proves what was sent.
+ */
+function loggedPassSignature(decided: { authMethod: DoorAuthMethod; passSignature: string | null }): string | null {
+  if (decided.passSignature === null) return null;
+  if (decided.authMethod === 'owner_pass') return decided.passSignature;
+  return 'sha256:' + crypto.createHash('sha256').update(decided.passSignature, 'utf8').digest('hex');
+}
+
 function parseOptionalPass(raw: unknown): Validated<SignedDoorPass | null> {
   if (raw === undefined || raw === null) return { ok: true, value: null };
   if (typeof raw !== 'object' || Array.isArray(raw)) {
@@ -773,6 +810,19 @@ export async function openDoor(
 
   const parsedPass = parseOptionalPass(body.pass);
   if (!parsedPass.ok) return { ok: false, status: 400, error: parsedPass.error };
+
+  // Control characters or broken Unicode in a knock or pass field: refused here, before the challenge is
+  // consumed. Postgres text cannot store U+0000, so such a row would fail to insert after the nonce was spent and
+  // the visit would go unlogged. Signatures may keep the whitespace wallets wrap them with (the verifier strips it
+  // and the log stores the canonical form), nothing else.
+  if (hasForbiddenText(rawKnockMessage, '\n') || hasForbiddenText(rawVisitorSignature, '\t\n\r') || passHasForbiddenText(body.pass)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Knock and pass fields must not contain control characters or broken Unicode',
+      code: 'invalid_characters',
+    };
+  }
 
   const normalizedVisitor = normalizeAddress(rawVisitor);
   const knockMessage = rawKnockMessage;
@@ -951,6 +1001,8 @@ export async function openDoor(
     };
   }
   const decided = outcome;
+  // Verified pass signature: canonical base64; unverified: its sha256 digest (never the raw string).
+  const passSignatureForLog = loggedPassSignature(decided);
 
   // 7. Single Prisma transaction: lock the ParcelDoor row (`FOR UPDATE`), read
   //    the last `seq`/`entryHash`, append the `DoorVisitLog` row, and commit
@@ -987,7 +1039,7 @@ export async function openDoor(
           authMethod: decided.authMethod,
           passId: decided.passId,
           passOwnerAddress: decided.passOwnerAddress,
-          passSignature: decided.passSignature,
+          passSignature: passSignatureForLog,
           knockMessage,
           visitorSignature: loggedVisitorSignature,
           prevHash,
@@ -1011,7 +1063,7 @@ export async function openDoor(
             authMethod: decided.authMethod,
             passId: decided.passId,
             passOwnerAddress: decided.passOwnerAddress,
-            passSignature: decided.passSignature,
+            passSignature: passSignatureForLog,
             knockMessage,
             visitorSignature: loggedVisitorSignature,
             prevHash,

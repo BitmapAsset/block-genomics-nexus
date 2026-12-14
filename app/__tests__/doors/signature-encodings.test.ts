@@ -77,6 +77,7 @@ function memoryDb(policyOwnerAddress: string): DoorDb {
     },
     challenge: {
       create: async ({ data }: any) => {
+        rejectNul(data);
         challenges.push({ ...data, consumedAt: null });
         return data;
       },
@@ -92,6 +93,7 @@ function memoryDb(policyOwnerAddress: string): DoorDb {
       },
     },
     __logs: logs,
+    __challenges: challenges,
     doorVisitLog: {
       findFirst: async ({ where, orderBy }: any) => {
         let rows = logs.filter((r) => r.doorId === where.doorId && (where.seq === undefined || r.seq === where.seq));
@@ -109,6 +111,7 @@ function memoryDb(policyOwnerAddress: string): DoorDb {
         return rows.slice(0, take).map((r) => ({ ...r }));
       },
       create: async ({ data }: any) => {
+        rejectNul(data);
         logs.push({ ...data });
         return data;
       },
@@ -134,6 +137,14 @@ function signedBy(message: string, wallet?: SimWallet): { wallet: SimWallet; sig
 }
 
 const logsOf = (db: DoorDb) => (db as any).__logs as any[];
+const challengesOf = (db: DoorDb) => (db as any).__challenges as any[];
+
+/** Postgres `text` cannot hold U+0000: an insert carrying one fails like this (the double behaves the same). */
+function rejectNul(data: Record<string, unknown>) {
+  for (const v of Object.values(data)) {
+    if (typeof v === 'string' && v.includes('\u0000')) throw new Error('invalid byte sequence for encoding "UTF8": 0x00');
+  }
+}
 
 const ENCODINGS: Record<string, (b64: string) => string> = {
   base64: (b) => b,
@@ -141,7 +152,8 @@ const ENCODINGS: Record<string, (b64: string) => string> = {
   base64url: (b) => b.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
 };
 
-const GARBAGE = ['!!!', 'zz', '00', 'a'.repeat(4096), '\u0000\u0001', Buffer.alloc(64, 7).toString('base64'), ' \n\t '];
+// Control characters other than wrapping whitespace are refused earlier, with 400 (round 9 tests below).
+const GARBAGE = ['!!!', 'zz', '00', 'a'.repeat(4096), Buffer.alloc(64, 7).toString('base64'), ' \n\t '];
 
 async function knockMessageFor(db: DoorDb, visitor: string): Promise<string> {
   const ch = await issueDoorChallenge({ blockHeight: HEIGHT, doorId: DOOR_ID, visitorAddress: visitor }, db);
@@ -366,5 +378,116 @@ describe('round 6: the log keeps one spelling (standard base64) of the signature
     if (!page.ok) throw new Error(`log failed: ${page.error}`);
     expect(page.data.chainValid).toBe(true);
     expect(page.data.logs[0].passSignature).toBe(sig);
+  });
+});
+
+describe('round 9: control characters and unverified pass signatures (database double rejects U+0000 like Postgres)', () => {
+  const INVALID_CHARS = {
+    ok: false,
+    status: 400,
+    error: 'Knock and pass fields must not contain control characters or broken Unicode',
+    code: 'invalid_characters',
+  };
+
+  async function strangerWithPass(passOver: Record<string, unknown>, sigOver?: string) {
+    const owner = makeWallet('p2tr');
+    const guest = makeWallet('p2tr');
+    mockLiveOwner.address = owner.address;
+    const db = memoryDb(owner.address);
+    const knockMessage = await knockMessageFor(db, guest.address);
+    const fields = {
+      v: 1 as const,
+      blockHeight: HEIGHT,
+      parcelTxIndex: 3,
+      doorId: DOOR_ID,
+      visitorAddress: guest.address,
+      ownerAddress: owner.address,
+      passId: 'pass_r9_1',
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    };
+    const pass = { ...fields, ownerSignature: 'not-a-signature', ...passOver };
+    const res = await openDoor(
+      {
+        blockHeight: HEIGHT,
+        doorId: DOOR_ID,
+        body: { visitorAddress: guest.address, knockMessage, visitorSignature: sigOver ?? sign(guest.privKey, guest.address, knockMessage), pass },
+      },
+      db,
+    );
+    return { res, db, owner, guest, knockMessage, fields };
+  }
+
+  it('R9-1a pass.ownerSignature "\\u0000": 400 before the challenge is consumed; no row, the nonce still unspent', async () => {
+    const { res, db } = await strangerWithPass({ ownerSignature: '\u0000' });
+    expect(res).toEqual(INVALID_CHARS);
+    expect(challengesOf(db)).toHaveLength(1);
+    expect(challengesOf(db)[0].consumedAt).toBeNull();
+    expect(logsOf(db)).toHaveLength(0);
+  });
+
+  it.each([
+    ['passId with U+0001', { passId: 'pass\u0001' }],
+    ['passId with a lone high surrogate', { passId: 'pass\uD800x' }],
+    ['ownerAddress with DEL', { ownerAddress: 'bc1q\u007f' }],
+    ['expiresAt with U+0085 (C1)', { expiresAt: '2030-01-01T00:00:00.000Z\u0085' }],
+    ['ownerSignature with U+0007', { ownerSignature: 'AAAA\u0007' }],
+  ])('R9-1b %s: 400, challenge unspent', async (_n, over) => {
+    const { res, db } = await strangerWithPass(over as Record<string, unknown>);
+    expect(res).toEqual(INVALID_CHARS);
+    expect(challengesOf(db)[0].consumedAt).toBeNull();
+  });
+
+  it('R9-1c a valid knock signature with a U+0000 inside: 400 (it is never stored, but the field is refused)', async () => {
+    const owner = makeWallet('p2tr');
+    mockLiveOwner.address = owner.address;
+    const db = memoryDb(owner.address);
+    const knockMessage = await knockMessageFor(db, owner.address);
+    const { sig } = signedBy(knockMessage, owner);
+    const res = await openDoor(
+      { blockHeight: HEIGHT, doorId: DOOR_ID, body: { visitorAddress: owner.address, knockMessage, visitorSignature: `${sig.slice(0, 10)}\u0000${sig.slice(10)}` } },
+      db,
+    );
+    expect(res).toEqual(INVALID_CHARS);
+    expect(challengesOf(db)[0].consumedAt).toBeNull();
+  });
+
+  it('R9-1d an unverified pass signature is logged as sha256:<hex of its UTF-8 bytes>, not raw', async () => {
+    const sent = 'A'.repeat(4000);
+    const { res, db } = await strangerWithPass({ ownerSignature: sent });
+    expect(res).toMatchObject({ ok: false, status: 403, code: 'door_denied' });
+    const [row] = logsOf(db);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const expected = 'sha256:' + require('node:crypto').createHash('sha256').update(sent, 'utf8').digest('hex');
+    expect(row.passSignature).toBe(expected);
+    expect(row.passSignature).toHaveLength(71);
+  });
+
+  it('R9-1e a verified pass signature is still logged as canonical base64 (round 7 unchanged)', async () => {
+    const owner = makeWallet('p2tr');
+    const guest = makeWallet('p2tr');
+    mockLiveOwner.address = owner.address;
+    const db = memoryDb(owner.address);
+    const knockMessage = await knockMessageFor(db, guest.address);
+    const fields = {
+      v: 1 as const,
+      blockHeight: HEIGHT,
+      parcelTxIndex: 3,
+      doorId: DOOR_ID,
+      visitorAddress: guest.address,
+      ownerAddress: owner.address,
+      passId: 'pass_r9_2',
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    };
+    const { sig } = signedBy(buildPassMessage(fields), owner);
+    const res = await openDoor(
+      {
+        blockHeight: HEIGHT,
+        doorId: DOOR_ID,
+        body: { visitorAddress: guest.address, knockMessage, visitorSignature: sign(guest.privKey, guest.address, knockMessage), pass: { ...fields, ownerSignature: ENCODINGS.hex(sig) } },
+      },
+      db,
+    );
+    expect(res).toMatchObject({ ok: true, data: { authMethod: 'owner_pass' } });
+    expect(logsOf(db)[0].passSignature).toBe(sig);
   });
 });

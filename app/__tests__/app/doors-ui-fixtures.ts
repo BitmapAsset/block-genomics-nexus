@@ -54,6 +54,9 @@ export const GATE_DENIAL = { status: 403, error: 'Not authorized for this block'
  * nothing outside the test suite and must never be used as a real key.
  */
 export const TEST_ATTESTATION_SEED_HEX = '3c9e17a2d84b60f5e1c7392ab4d6058f7e21c9b3a65d0f48c2e19b7a3d5f6082';
+/** Two more made-up test seeds, for rotation tests (K0 before, K2 after the main test key). */
+export const TEST_ATTESTATION_SEED_HEX_K0 = '81d4f02b6ae95c37104b8e2fd6a1c5937e08b4f62d9a1e7c35b04f8a6e2d91c7';
+export const TEST_ATTESTATION_SEED_HEX_K2 = 'e62b09f4a17d38c5b90e2f6d4a8c13b75f01e9d2c6a4b83f7d25c09e1b6f4a38';
 
 /** The rows as the server writes them since round 8: each signed over its entryHash with the attestation key. */
 export function signRows(rows: DoorVisitLogEntry[], seedHex = TEST_ATTESTATION_SEED_HEX): DoorVisitLogEntry[] {

@@ -375,3 +375,21 @@ describe('R8 the UI while visits cannot be server-signed, and the server signatu
     expect(logRows[1].querySelector('[data-testid="door-log-keys-line"]')!.textContent).toContain('/.well-known/door-keys.json');
   });
 });
+
+describe('R9 the Signature disclosure carries what a stranger needs', () => {
+  it('R9-4 the full entry hash and the server signature, each with a copy button', async () => {
+    const rows = signRows(visitLog(1));
+    as(FAKE_OWNER);
+    net.on('GET', listPath(), ok(listData([doorRecord()])));
+    net.on('POST', '/api/v1/session/start', ok({ message: 'session message' }));
+    net.on('POST', '/api/v1/session/verify', ok({ token: TOKEN, verifiedBlocks: [HEIGHT] }));
+    net.on('GET', /\/log/, logRoute(() => rows));
+    render(<DoorsSection height={HEIGHT} owner={OWNER} />);
+    fireEvent.click(await screen.findByTestId('doors-verify'));
+    const row = await waitFor(() => screen.getByTestId('door-log-row'));
+    expect(row.querySelector('[data-testid="door-log-entry-hash"]')!.textContent).toBe(rows[0].entryHash);
+    expect(row.querySelector('[data-testid="door-log-server-sig"]')!.textContent).toBe(rows[0].serverSig);
+    const names = [...row.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
+    expect(names).toEqual(expect.arrayContaining(['Copy entry hash', 'Copy server signature']));
+  });
+});

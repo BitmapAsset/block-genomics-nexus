@@ -640,8 +640,27 @@ function LogRow({ entry, doorLabel }: { entry: RowEntry; doorLabel: string }) {
             Each entry also carries the fingerprint of the one before it ({String(entry.prevHash ?? '').slice(0, 18)}…), so an edited or
             removed entry breaks the chain. This entry: {String(entry.entryHash ?? '').slice(0, 18)}…
           </p>
+          <p>Entry hash (what the server signs):</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <pre className="min-w-0 flex-1 whitespace-pre-wrap break-all rounded-lg bg-black/30 p-2 font-mono text-text-1" data-testid="door-log-entry-hash">
+              {String(entry.entryHash ?? '')}
+            </pre>
+            <CopyButton text={String(entry.entryHash ?? '')} label="entry hash" iconOnly />
+          </div>
+          {entry.serverSig && (
+            <>
+              <p>Server signature{entry.serverKid ? ` (key ${entry.serverKid})` : ''}:</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <pre className="min-w-0 flex-1 whitespace-pre-wrap break-all rounded-lg bg-black/30 p-2 font-mono text-text-1" data-testid="door-log-server-sig">
+                  {entry.serverSig}
+                </pre>
+                <CopyButton text={entry.serverSig} label="server signature" iconOnly />
+              </div>
+            </>
+          )}
           <p className="break-all" data-testid="door-log-keys-line">
-            The server&apos;s public key that checks its signature on each entry is published at {DOOR_KEYS_PATH}.
+            The server&apos;s public key that checks its signature on each entry is published at {DOOR_KEYS_PATH}: an
+            Ed25519 signature over the entry hash text.
           </p>
         </div>
       </details>

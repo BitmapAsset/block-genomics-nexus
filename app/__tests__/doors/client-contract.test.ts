@@ -36,6 +36,7 @@ jest.mock('@/lib/prisma', () => {
   const client: any = {
     __state: state,
     __reset: () => {
+      (state as any).failLogCreate = false;
       state.doors = [];
       state.logs = [];
       state.challenges = [];
@@ -85,6 +86,7 @@ jest.mock('@/lib/prisma', () => {
         return rows.map((r) => ({ ...r }));
       },
       create: async ({ data }: any) => {
+        if ((state as any).failLogCreate) throw new Error('simulated DoorVisitLog insert failure');
         state.logs.push({ ...data });
         return { ...data };
       },
@@ -147,6 +149,8 @@ import { parseKnockMessage } from '@/lib/doors/crypto';
 import {
   DENY_REASON,
   TEST_ATTESTATION_SEED_HEX,
+  TEST_ATTESTATION_SEED_HEX_K0,
+  TEST_ATTESTATION_SEED_HEX_K2,
   signRows,
   FAKE_OWNER,
   FAKE_STRANGER,
@@ -562,12 +566,14 @@ describe('R8 /.well-known/door-keys.json', () => {
     return out;
   };
 
-  it('no key: empty lists with 200 and a short public cache', async () => {
+  it('no key: empty lists with 200 and no-store (round 9: the key shows at once when first set)', async () => {
     setKey(undefined);
     const res = doorKeysGet();
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ keys: [], retired: [] });
-    expect(res.headers.get('Cache-Control')).toBe('public, max-age=60, s-maxage=60');
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    setKey(TEST_ATTESTATION_SEED_HEX);
+    expect(doorKeysGet().headers.get('Cache-Control')).toBe('public, max-age=60, s-maxage=60');
   });
 
   it('a key: kid, alg, public key and status only; no 12-character piece of the seed in hex, HEX, base64 or base64url', async () => {
@@ -616,5 +622,154 @@ describe('R8 /.well-known/door-keys.json', () => {
     expect(opened.body.data.receipt).toMatchObject({ serverSig: row.serverSig, serverKid: row.serverKid, entryHash: row.entryHash });
     // And the fixtures sign the same way the server does.
     expect(signRows([{ ...row, occurredAt: row.occurredAt.toISOString() }])[0].serverSig).toBe(row.serverSig);
+  });
+});
+
+// ── Round 9 ─────────────────────────────────────────────────────────────────
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const nodeUtil = require('node:util') as typeof import('node:util');
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { parseDoorAttestationKey } = require('@/lib/doors/crypto') as typeof import('@/lib/doors/crypto');
+
+function pubOf(seedHex: string) {
+  const k = parseDoorAttestationKey(seedHex)!;
+  return { kid: k.kid, publicKey: Buffer.from(k.publicKey).toString('base64') };
+}
+
+/** A stranger's check of one row against the keys file it fetched: active or retired key named by serverKid. */
+function strangerVerifies(row: { serverKid: string; serverSig: string; entryHash: string }, keysFile: any): boolean {
+  const k = [...keysFile.keys, ...keysFile.retired].find((x: { kid: string }) => x.kid === row.serverKid);
+  if (!k) return false;
+  const publicKey = nodeCrypto.createPublicKey({
+    key: { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(k.publicKey, 'base64').toString('base64url') },
+    format: 'jwk',
+  });
+  return nodeCrypto.verify(null, Buffer.from(row.entryHash, 'utf8'), publicKey, Buffer.from(row.serverSig, 'base64'));
+}
+
+async function ownerVisit(sig: string) {
+  const ch = await post(`${doorBase()}/challenge`, { visitorAddress: FAKE_OWNER });
+  return post(`${doorBase()}/open`, { visitorAddress: FAKE_OWNER, knockMessage: ch.body.data.knockMessage, visitorSignature: sig });
+}
+
+describe('R9 retired door keys and rotation', () => {
+  afterEach(() => {
+    delete process.env.BG_DOOR_RETIRED_KEYS;
+  });
+
+  it('R9-2a K1 active with a retired K0 listed: a row signed under K0 verifies with the published retired key', async () => {
+    seedFixtureLog([]);
+    setKey(TEST_ATTESTATION_SEED_HEX_K0);
+    expect((await ownerVisit('VALID_SIG_k0')).status).toBe(200);
+    const row = (prisma as any).__state.logs[0];
+    expect(row.serverKid).toBe(pubOf(TEST_ATTESTATION_SEED_HEX_K0).kid);
+
+    setKey(TEST_ATTESTATION_SEED_HEX);
+    process.env.BG_DOOR_RETIRED_KEYS = JSON.stringify([{ ...pubOf(TEST_ATTESTATION_SEED_HEX_K0), retiredAt: '2026-12-14T12:00:00.000Z' }]);
+    const file = await doorKeysGet().json();
+    expect(file.keys.map((k: { kid: string }) => k.kid)).toEqual([pubOf(TEST_ATTESTATION_SEED_HEX).kid]);
+    expect(file.retired).toEqual([
+      { ...pubOf(TEST_ATTESTATION_SEED_HEX_K0), alg: 'ed25519', status: 'retired', retiredAt: '2026-12-14T12:00:00.000Z' },
+    ]);
+    expect(strangerVerifies(row, file)).toBe(true);
+  });
+
+  it('R9-2b bad retired entries are left out (a seed in place of a public key, a wrong kid, a bad date, not JSON)', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const k0 = pubOf(TEST_ATTESTATION_SEED_HEX_K0);
+    process.env.BG_DOOR_RETIRED_KEYS = JSON.stringify([
+      { kid: k0.kid, publicKey: Buffer.from(TEST_ATTESTATION_SEED_HEX_K0, 'hex').toString('base64'), retiredAt: '2026-12-14T12:00:00.000Z' },
+      { kid: 'bg-sys-0000000000000000', publicKey: k0.publicKey, retiredAt: '2026-12-14T12:00:00.000Z' },
+      { ...k0, retiredAt: 'yesterday' },
+    ]);
+    expect((await doorKeysGet().json()).retired).toEqual([]);
+    process.env.BG_DOOR_RETIRED_KEYS = 'not json';
+    expect((await doorKeysGet().json()).retired).toEqual([]);
+    const printed = warn.mock.calls.map((c) => c.join(' ')).join('\n');
+    expect(printed).not.toContain(Buffer.from(TEST_ATTESTATION_SEED_HEX_K0, 'hex').toString('base64'));
+    warn.mockRestore();
+  });
+
+  it('R9-3a runtime K1 -> K2: new rows carry K2, the keys file follows, K1 moves to retired via the env list, both rows verify', async () => {
+    seedFixtureLog([]);
+    setKey(TEST_ATTESTATION_SEED_HEX);
+    expect((await ownerVisit('VALID_SIG_k1')).status).toBe(200);
+    setKey(TEST_ATTESTATION_SEED_HEX_K2);
+    process.env.BG_DOOR_RETIRED_KEYS = JSON.stringify([{ ...pubOf(TEST_ATTESTATION_SEED_HEX), retiredAt: '2026-12-14T13:00:00.000Z' }]);
+    expect((await ownerVisit('VALID_SIG_k2')).status).toBe(200);
+    const [r1, r2] = (prisma as any).__state.logs;
+    expect(r1.serverKid).toBe(pubOf(TEST_ATTESTATION_SEED_HEX).kid);
+    expect(r2.serverKid).toBe(pubOf(TEST_ATTESTATION_SEED_HEX_K2).kid);
+    const file = await doorKeysGet().json();
+    expect(file.keys.map((k: { kid: string }) => k.kid)).toEqual([r2.serverKid]);
+    expect(file.retired.map((k: { kid: string }) => k.kid)).toEqual([r1.serverKid]);
+    expect(strangerVerifies(r1, file)).toBe(true);
+    expect(strangerVerifies(r2, file)).toBe(true);
+  });
+
+  it('R9-3b door-keys.json with an invalid key: empty active list, no-store', async () => {
+    setKey('not-a-door-key');
+    const res = doorKeysGet();
+    expect((await res.json()).keys).toEqual([]);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+  });
+});
+
+describe('R9-3c the seed appears in no response body and no console output', () => {
+  it('over a signed visit, a refused 403 visit, a database error in the log transaction, an invalid key, the list and the log', async () => {
+    const seeds = [TEST_ATTESTATION_SEED_HEX, TEST_ATTESTATION_SEED_HEX_K2];
+    const windows: string[] = [];
+    for (const s of seeds) {
+      const b = Buffer.from(s, 'hex');
+      for (const e of [b.toString('hex'), b.toString('hex').toUpperCase(), b.toString('base64'), b.toString('base64url')]) {
+        for (let i = 0; i + 12 <= e.length; i++) windows.push(e.slice(i, i + 12));
+      }
+      const dec = [...b].map(String);
+      for (let i = 0; i + 4 <= dec.length; i++) windows.push(dec.slice(i, i + 4).join(','));
+    }
+    const spies = (['log', 'warn', 'error', 'info', 'debug'] as const).map((m) => jest.spyOn(console, m).mockImplementation(() => undefined));
+    const bodies: string[] = [];
+    const keep = async (p: Promise<{ status: number; body: unknown }>) => {
+      const r = await p;
+      bodies.push(JSON.stringify(r.body));
+      return r;
+    };
+
+    seedFixtureLog([]);
+    setKey(TEST_ATTESTATION_SEED_HEX);
+    // a signed visit
+    const ch1 = await keep(post(`${doorBase()}/challenge`, { visitorAddress: FAKE_OWNER }));
+    await keep(post(`${doorBase()}/open`, { visitorAddress: FAKE_OWNER, knockMessage: (ch1.body as any).data.knockMessage, visitorSignature: 'VALID_SIG_1' }));
+    // a refused 403 visit
+    const ch2 = await keep(post(`${doorBase()}/challenge`, { visitorAddress: FAKE_STRANGER }));
+    const refused = await keep(
+      post(`${doorBase()}/open`, { visitorAddress: FAKE_STRANGER, knockMessage: (ch2.body as any).data.knockMessage, visitorSignature: 'VALID_SIG_2' }),
+    );
+    expect(refused.status).toBe(403);
+    // a database error inside the log transaction
+    (prisma as any).__state.failLogCreate = true;
+    const ch3 = await keep(post(`${doorBase()}/challenge`, { visitorAddress: FAKE_OWNER }));
+    const failed = await keep(
+      post(`${doorBase()}/open`, { visitorAddress: FAKE_OWNER, knockMessage: (ch3.body as any).data.knockMessage, visitorSignature: 'VALID_SIG_3' }),
+    );
+    expect(failed.status).toBe(503);
+    (prisma as any).__state.failLogCreate = false;
+    // the list and the owner's log (both orders)
+    for (const path of [`/api/v1/blocks/${HEIGHT}/doors`, `${doorBase()}/log`, `${doorBase()}/log?order=desc`]) {
+      const res = await routeFetch(path, { headers: { Authorization: `Bearer ${TOKEN}` } });
+      bodies.push(JSON.stringify(await res.json()));
+    }
+    // a key change and an invalid key
+    setKey(TEST_ATTESTATION_SEED_HEX_K2);
+    await keep(post(`${doorBase()}/challenge`, { visitorAddress: FAKE_OWNER }));
+    setKey('zz' + TEST_ATTESTATION_SEED_HEX.slice(2));
+    await keep(post(`${doorBase()}/challenge`, { visitorAddress: FAKE_OWNER }));
+    bodies.push(await doorKeysGet().text());
+
+    const printed = spies.flatMap((s) => s.mock.calls.map((c) => c.map((a) => nodeUtil.inspect(a, { depth: 8, maxArrayLength: null })).join(' ')));
+    const haystacks = [...bodies, ...printed].map((t) => t.replace(/\s+/g, ''));
+    expect(printed.length).toBeGreaterThan(0);
+    for (const w of windows) for (const h of haystacks) expect(h).not.toContain(w.replace(/\s+/g, ''));
+    spies.forEach((s) => s.mockRestore());
   });
 });
