@@ -8,7 +8,7 @@
  * is the hero's. Mocks as in block-holder-page.test.tsx.
  */
 
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 
 const HOLDER = 'bc1qfakeowner000000000000000000000000000001';
 
@@ -64,7 +64,18 @@ beforeAll(() => {
   };
 });
 
-const ownership = { onChainOwner: null, registeredOwner: HOLDER, inscriptionId: 'storedidfortest0i0', inSync: false, indeterminate: true, checkPending: false };
+// The holder as Bitcoin answered it (verified on the deed rule, checked 4 minutes ago). Since main's #339 the page's
+// holder rule (holder-view.ts isHolderWallet) needs a live onChainOwner; a record-only owner is not the holder, so the
+// owner part of the Doors section (the verify button) would not show.
+const ownership = {
+  onChainOwner: HOLDER,
+  registeredOwner: HOLDER,
+  inscriptionId: 'storedidfortest0i0',
+  inSync: true,
+  indeterminate: false,
+  checkPending: false,
+  deed: { verdict: 'canonical', canonicalId: 'storedidfortest0i0', checkedAt: new Date(NOW - 4 * 60_000).toISOString(), unreachableSince: null },
+};
 
 beforeEach(() => {
   jest.spyOn(Date, 'now').mockReturnValue(NOW);
@@ -119,7 +130,7 @@ it('with the Doors section on the page: one data-primary, and the one orange but
   const { container } = render(await BlockPage({ params: Promise.resolve({ height: String(HEIGHT) }) }));
   const section = await screen.findByTestId('block-doors');
   expect(section.querySelector('[data-testid="door-card"]')).not.toBeNull();
-  expect(section.querySelector('[data-testid="doors-verify"]')).not.toBeNull();
+  expect(await within(section).findByTestId('doors-verify')).not.toBeNull();
   expect(section.querySelector('[data-primary]')).toBeNull();
 
   expect(container.querySelectorAll('[data-primary]')).toHaveLength(1);
