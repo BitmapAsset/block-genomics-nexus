@@ -303,10 +303,14 @@ describe('knock', () => {
     fireEvent.click(screen.getByTestId('door-knock'));
     await waitFor(() => expect(doorCard().getAttribute('data-door-state')).toBe('open'));
 
+    // Open for this wallet: no Knock to press (round 3, doorqc N3); Close goes back to the locked view.
+    expect(screen.queryByTestId('door-knock')).toBeNull();
+    fireEvent.click(screen.getByTestId('door-close'));
+    expect(doorCard().getAttribute('data-door-state')).toBe('locked');
     openReply = 'network';
     fireEvent.click(screen.getByTestId('door-knock'));
     await waitFor(() => expect(screen.getByTestId('door-answer').getAttribute('data-answer')).toBe('error'));
-    expect(doorCard().getAttribute('data-door-state')).toBe('open');
+    expect(doorCard().getAttribute('data-door-state')).toBe('locked');
   });
 
   it('a declined signature: no open request, the door unchanged', async () => {

@@ -42,6 +42,7 @@ import {
   logRoute,
   logRouteAnswer,
   ok,
+  openData,
   visitLog,
   type Reply,
 } from './doors-ui-fixtures';
@@ -244,5 +245,35 @@ describe('R3-N4 the check button says what is happening', () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     await screen.findByTestId('doors-add');
+  });
+});
+
+describe('R3-QC browser check of round 2 (doorqc N3, N4)', () => {
+  it('R3-QC1 open for this wallet: no "Knock" button; "Close" resets the view only, with a note saying so', async () => {
+    as(FAKE_OWNER);
+    net.on('GET', listPath(), ok(listData([doorRecord()])));
+    net.on('POST', doorPath('challenge'), (c) => ok(challengeData(String(c.body?.visitorAddress))));
+    net.on('POST', doorPath('open'), ok(openData(visitLog(1)[0])));
+    render(<DoorsSection height={HEIGHT} owner={NOBODY} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Knock on Front gate' }));
+    await waitFor(() => expect(screen.getByTestId('door-card').getAttribute('data-door-state')).toBe('open'));
+    expect(screen.queryByRole('button', { name: /Knock/ })).toBeNull();
+    expect(screen.getByTestId('door-close-note').textContent).toContain('Closing only changes this page');
+    const calls = net.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Close Front gate' }));
+    expect(net.calls.length).toBe(calls);
+    expect(screen.getByTestId('door-card').getAttribute('data-door-state')).toBe('locked');
+    expect(screen.queryByTestId('door-answer')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Knock on Front gate' })).toBeTruthy();
+  });
+
+  it('R3-QC2 door cards fill the row: a wrapping list whose items grow, no half-width grid columns', async () => {
+    net.on('GET', listPath(), ok(listData([doorRecord()])));
+    render(<DoorsSection height={HEIGHT} owner={OWNER} />);
+    const list = await screen.findByTestId('doors-list');
+    expect(list.className.split(/\s+/)).toEqual(expect.arrayContaining(['flex', 'flex-wrap']));
+    expect(list.className).not.toMatch(/grid-cols-2/);
+    const item = list.querySelector('li')!;
+    expect(item.className.split(/\s+/)).toEqual(expect.arrayContaining(['min-w-0', 'flex-[1_1_420px]']));
   });
 });

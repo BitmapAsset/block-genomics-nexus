@@ -223,10 +223,12 @@ export default function DoorsSection({ height, owner }: { height: number; owner:
       )}
 
       {doors.length > 0 ? (
-        <ul className="grid gap-[14px] md:grid-cols-2 md:gap-5" data-testid="doors-list">
+        // Wrapping row: each card grows to fill its row, so one door spans the full width (doorqc N4) and a
+        // last odd card is never left half-width; under 420 px of room each card takes a row of its own.
+        <ul className="flex flex-wrap gap-[14px] md:gap-5" data-testid="doors-list">
           {doors.map((door) => (
             // Keyed by the wallet too: a wallet change remounts the card, so no open state or answer survives it.
-            <li key={`${door.id}|${walletKey}|${height}`}>
+            <li key={`${door.id}|${walletKey}|${height}`} className="min-w-0 flex-[1_1_420px]" data-testid="doors-list-item">
               <DoorCard
                 height={height}
                 door={door}
@@ -441,7 +443,27 @@ function DoorCard({
 
       {!closed && (
         <div className="mt-4">
-          {wallet.isConnected && wallet.walletAddress ? (
+          {open && wallet.isConnected && wallet.walletAddress ? (
+            // Open for this wallet: no second "Knock". Close only resets this page's view; the server keeps no open state.
+            <>
+              <button
+                type="button"
+                className={`${secondaryButton} ${focusRing}`}
+                onClick={() => {
+                  setOpen(false);
+                  setResult(null);
+                }}
+                aria-label={`Close ${door.label}`}
+                data-testid="door-close"
+              >
+                <DoorOpen size={17} strokeWidth={1.75} aria-hidden="true" />
+                Close
+              </button>
+              <p className="mt-2 text-[13px] text-text-2" data-testid="door-close-note">
+                Closing only changes this page. Nothing stays open on the server: every visit is checked on its own.
+              </p>
+            </>
+          ) : wallet.isConnected && wallet.walletAddress ? (
             <button
               type="button"
               className={`${secondaryButton} ${focusRing}`}
@@ -450,7 +472,7 @@ function DoorCard({
               aria-label={phase ? `${PHASE_LINE[phase]} ${door.label}` : `Knock on ${door.label}`}
               data-testid="door-knock"
             >
-              {open ? <DoorOpen size={17} strokeWidth={1.75} aria-hidden="true" /> : <DoorClosed size={17} strokeWidth={1.75} aria-hidden="true" />}
+              <DoorClosed size={17} strokeWidth={1.75} aria-hidden="true" />
               {phase ? PHASE_LINE[phase] : 'Knock'}
             </button>
           ) : (
