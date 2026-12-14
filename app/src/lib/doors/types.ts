@@ -184,6 +184,8 @@ export interface DoorReceipt {
   decision: DoorDecision;
   authMethod: DoorAuthMethod;
   passId: string | null;
+  /** The visitor's signature exactly as logged and hashed: the one that verified, as standard base64. */
+  visitorSignature: string;
   prevHash: string;
   entryHash: string;
   serverSig: string | null;

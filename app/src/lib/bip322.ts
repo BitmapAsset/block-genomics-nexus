@@ -104,3 +104,35 @@ export function verifyBip322(address: string, message: string, signature: string
   }
   return false;
 }
+
+/**
+ * Same checks and candidate loop as `verifyBip322`, but returns the signature
+ * that verified, in ONE spelling: the bytes the verifier read, as standard
+ * padded base64. Hex, base64url and wrapped input all come back the same, so a
+ * record of the signature (an audit log, a hash over it) does not depend on how
+ * the wallet happened to encode it, and a strict base64 checker accepts it.
+ * Returns null whenever `verifyBip322` would return false.
+ *
+ * The literal candidate is re-encoded because Node's base64 decoder also reads
+ * `-`/`_`: a base64url signature can verify as the literal reading. No second
+ * verification is needed: `verifyBip322Signature` reads its input with
+ * `Buffer.from(input, 'base64')`, and the canonical string is those same bytes
+ * re-encoded, so it is the same input to the verifier (the door tests check the
+ * logged value with the strict verifier on real signatures).
+ */
+export function verifiedBip322Signature(address: string, message: string, signature: string): string | null {
+  if (!address || !message || !signature) return null;
+  if (typeof address !== 'string' || typeof message !== 'string') return null;
+  if (message.length > MAX_MESSAGE_CHARS) return null;
+
+  for (const candidate of signatureCandidates(signature)) {
+    try {
+      if (!verifyBip322Signature(address, message, candidate)) continue;
+      const canonical = Buffer.from(candidate, 'base64').toString('base64');
+      if (canonical) return canonical;
+    } catch {
+      // As in verifyBip322: a throw is a rejection of this candidate.
+    }
+  }
+  return null;
+}

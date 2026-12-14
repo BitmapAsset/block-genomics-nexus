@@ -211,7 +211,15 @@ export async function knock(input: {
     return { kind: 'refused', reason: typeof open.error === 'string' ? open.error : '' };
   }
   if (isOpenAnswer(openRes, open)) {
-    return { kind: 'opened', authMethod: open.data.authMethod, receipt: open.data.receipt, knockMessage, signature };
+    // Show the signature as the log holds it (the server's canonical base64), not the wallet's own spelling.
+    const logged = open.data.receipt.visitorSignature;
+    return {
+      kind: 'opened',
+      authMethod: open.data.authMethod,
+      receipt: open.data.receipt,
+      knockMessage,
+      signature: typeof logged === 'string' && logged.length > 0 ? logged : signature,
+    };
   }
   if (openRes.ok) return { kind: 'error', message: UNREADABLE };
   return { kind: 'error', message: errorText(openRes, open) };

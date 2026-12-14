@@ -20,7 +20,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import prisma from '@/lib/prisma';
 import { sanitizeString } from '@/lib/api-helpers';
 // The site's tolerant, fail-closed wrapper (base64, hex, base64url, wrapped), as /session/verify and /auth/verify use.
-import { verifyBip322 } from '@/lib/bip322';
+// It returns the signature that verified as standard base64; that one spelling is what the log stores and hashes.
+import { verifiedBip322Signature } from '@/lib/bip322';
 import { requireLiveBlockOwner } from '@/lib/ownership-gate';
 import type { SystemKey } from '@/lib/block-event-core';
 import {
@@ -786,9 +787,12 @@ export async function openDoor(
   }
 
   // 3. Verify visitor BIP-322 signature over exact `knockMessage` before spending the nonce.
-  if (!verifyBip322(normalizedVisitor, knockMessage, visitorSignature)) {
+  const canonicalVisitorSignature = verifiedBip322Signature(normalizedVisitor, knockMessage, visitorSignature);
+  if (canonicalVisitorSignature === null) {
     return { ok: false, status: 401, error: 'Invalid visitor BIP-322 signature', code: 'invalid_signature' };
   }
+  /** What the log stores, hashes and returns: the verified signature as standard base64. */
+  const loggedVisitorSignature: string = canonicalVisitorSignature;
 
   // 4. Atomically consume the one-time `Challenge` row (`purpose: 'door.enter'`).
   try {
@@ -829,6 +833,8 @@ export async function openDoor(
   let visitorOwnership: OwnershipAnswer = 'not_owner';
   let policyOwnerOwnership: OwnershipAnswer | undefined;
   let passSignatureValid: boolean | undefined;
+  // The pass as the policy sees it: once its owner signature verifies, that signature in its canonical spelling.
+  let policyPass = pass;
   let passOwnerOwnership: OwnershipAnswer | undefined;
 
   if (door.enabled) {
@@ -867,11 +873,13 @@ export async function openDoor(
           passId: pass.passId,
           expiresAt: pass.expiresAt,
         });
-        passSignatureValid = verifyBip322(
+        const canonicalPassSignature = verifiedBip322Signature(
           staticCheck.normalizedOwnerAddress,
           canonicalPassText,
           pass.ownerSignature
         );
+        passSignatureValid = canonicalPassSignature !== null;
+        if (canonicalPassSignature !== null) policyPass = { ...pass, ownerSignature: canonicalPassSignature };
         if (passSignatureValid) {
           passOwnerOwnership = await getOwnership(staticCheck.normalizedOwnerAddress);
           if (passOwnerOwnership === 'unavailable') {
@@ -891,7 +899,7 @@ export async function openDoor(
   const outcome = evaluateDoorPolicy({
     door,
     visitorAddress: normalizedVisitor,
-    pass,
+    pass: policyPass,
     nowMs,
     visitorOwnership,
     policyOwnerOwnership,
@@ -947,7 +955,7 @@ export async function openDoor(
           passOwnerAddress: decided.passOwnerAddress,
           passSignature: decided.passSignature,
           knockMessage,
-          visitorSignature,
+          visitorSignature: loggedVisitorSignature,
           prevHash,
           occurredAt: occurredAtIso,
         };
@@ -970,7 +978,7 @@ export async function openDoor(
             passOwnerAddress: decided.passOwnerAddress,
             passSignature: decided.passSignature,
             knockMessage,
-            visitorSignature,
+            visitorSignature: loggedVisitorSignature,
             prevHash,
             entryHash,
             serverSig,
@@ -989,6 +997,7 @@ export async function openDoor(
           decision: decided.decision,
           authMethod: decided.authMethod,
           passId: decided.passId,
+          visitorSignature: loggedVisitorSignature,
           prevHash,
           entryHash,
           serverSig,

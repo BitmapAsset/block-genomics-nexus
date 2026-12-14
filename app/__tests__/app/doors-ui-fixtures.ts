@@ -198,6 +198,7 @@ export function openData(entry: DoorVisitLogEntry): OpenDoorSuccessData {
     decision: entry.decision,
     authMethod: entry.authMethod,
     passId: entry.passId,
+    visitorSignature: entry.visitorSignature,
     prevHash: entry.prevHash,
     entryHash: entry.entryHash,
     serverSig: entry.serverSig,

@@ -260,6 +260,8 @@ describe('knock', () => {
     const row = within(answer).getByTestId('door-log-row');
     expect(row.getAttribute('data-decision')).toBe('opened');
     expect(within(row).getByTestId('door-log-message').textContent).toBe(knockText);
+    // Round 6: the signature shown is the one the server logged (its canonical base64), not the wallet's spelling.
+    expect(within(row).getByTestId('door-log-signature').textContent).toBe(entry.visitorSignature);
   });
 
   it('refused (403 door_denied): the refusal, the server reason, and the door stays locked', async () => {
