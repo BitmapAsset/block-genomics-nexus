@@ -101,7 +101,8 @@ export function isFreshAgreement(ownership: BlockOwnership, now: number): boolea
   if (ownership.deed?.unreachableSince) return false;
   if (hasQuorumFailure(ownership)) return false;
   if (!twoSourcesAgreed(ownership)) return false;
-  const checkedAt = ownership.deed?.checkedAt ?? ownership.availability?.lastVerifiedAt ?? null;
+  // Only the time the page prints beside the holder counts (no fallback to `lastVerifiedAt`).
+  const checkedAt = ownership.deed?.checkedAt ?? null;
   return isFreshCheckTime(checkedAt, now);
 }
 

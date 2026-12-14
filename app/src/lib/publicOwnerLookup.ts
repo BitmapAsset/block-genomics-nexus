@@ -27,7 +27,7 @@
  */
 
 import { getInscriptionOwner } from '@/lib/ownership-sync';
-import { onInscriptionOwnerInvalidated, peekAgreedHolder } from '@/lib/onchain/owner-freshness';
+import { getOwnerAvailability, onInscriptionOwnerInvalidated, peekAgreedHolder } from '@/lib/onchain/owner-freshness';
 
 const TTL_MS = 5 * 60 * 1000;
 
@@ -61,11 +61,28 @@ type Entry = { address: string | null; ts: number; satpoint?: string | null };
 const cache = new Map<string, Entry>();
 const inFlight = new Set<string>();
 
-// An invalidated observation (a processed transfer) drops the rendered holder too.
+// An invalidated observation (a processed transfer in this server instance) drops the rendered holder too.
 if (typeof onInscriptionOwnerInvalidated === 'function') {
-  onInscriptionOwnerInvalidated((id) => {
+  onInscriptionOwnerInvalidated('publicOwnerLookup.renderCache', (id) => {
     cache.delete(id);
   });
+}
+
+/**
+ * When the check behind `address` was made: the time of the observation it
+ * came from (owner-freshness, memory only), which can be up to the display
+ * cache's age older than now. Falls back to now only when no observation of
+ * that holder is on record (another source answered).
+ */
+export function observedAtFor(inscriptionId: string, address: string | null, now: number): number {
+  if (address === null || typeof getOwnerAvailability !== 'function') return now;
+  try {
+    const a = getOwnerAvailability(inscriptionId);
+    const at = a.checkedAt ? Date.parse(a.checkedAt) : NaN;
+    return a.chain === 'ok' && a.lastVerifiedOwner === address && Number.isFinite(at) && at <= now ? at : now;
+  } catch {
+    return now;
+  }
 }
 
 /** Test seam — resets module state between cases. */
@@ -140,7 +157,13 @@ function scheduleWarm(inscriptionId: string): void {
   const work = (async () => {
     try {
       const address = await getInscriptionOwner(inscriptionId, 'display');
-      store(inscriptionId, address, Date.now(), address !== null ? agreedSatpoint(inscriptionId, address) : null);
+      // Dated by the check itself, not by this write: a display read may serve an observation minutes old.
+      store(
+        inscriptionId,
+        address,
+        observedAtFor(inscriptionId, address, Date.now()),
+        address !== null ? agreedSatpoint(inscriptionId, address) : null,
+      );
     } catch {
       // Leave it cold rather than caching the failure: storing null here would
       // read back as "no owner", and a thrown lookup cannot tell an unowned
