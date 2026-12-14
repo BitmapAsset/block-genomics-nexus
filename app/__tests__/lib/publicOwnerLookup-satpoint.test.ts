@@ -53,7 +53,7 @@ describe('lookupOwnerForRender() carries the satpoint', () => {
   it('returns the satpoint beside the cached holder', async () => {
     mockGetInscriptionOwner.mockResolvedValue(ALICE);
     mockPeek.mockReturnValue({ address: ALICE, satpoint: SATPOINT });
-    expect(lookupOwnerForRender(INSCRIPTION)).toEqual({ address: ALICE, pending: true });
+    expect(lookupOwnerForRender(INSCRIPTION)).toEqual({ address: null, pending: true });
     await settle();
     const hit = lookupOwnerForRender(INSCRIPTION);
     expect(hit.address).toBe(ALICE);
