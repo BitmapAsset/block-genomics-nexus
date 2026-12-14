@@ -588,7 +588,7 @@ describe('R8 /.well-known/door-keys.json', () => {
     for (const w of seedWindows()) expect(text).not.toContain(w);
   });
 
-  it('no log line or error carries the seed (invalid key warning, a signed visit, a refused visit)', async () => {
+  it('no console line carries the seed: the invalid-key warning, a challenge and one signed visit (refused visits and errors: R9-3c)', async () => {
     const spies = (['log', 'warn', 'error', 'info'] as const).map((m) => jest.spyOn(console, m).mockImplementation(() => undefined));
     seedFixtureLog([]);
     setKey('zz' + TEST_ATTESTATION_SEED_HEX.slice(2)); // invalid hex, set: logs the invalid-key warning

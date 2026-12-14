@@ -42,6 +42,7 @@ import {
   checkPassStatic,
   evaluateDoorPolicy,
   isVisitorOnAllowList,
+  MAX_LOGGED_PASS_FIELD,
   type OwnershipAnswer,
 } from './policy';
 import {
@@ -690,6 +691,32 @@ export async function issueDoorChallenge(
 
 // ── Door open (verify, decide, lock + log transactionally, then answer) ──
 
+/** A log row field Postgres could not store (control character or lone surrogate); names the field, never its value. */
+class UnloggableRowError extends Error {
+  constructor(readonly field: string) {
+    super(`Unloggable door visit field: ${field}`);
+  }
+}
+
+const INVALID_CHARACTERS = {
+  ok: false as const,
+  status: 400,
+  error: 'Knock and pass fields must not contain control characters or broken Unicode',
+  code: 'invalid_characters',
+};
+
+/**
+ * The first string field of a visit-log row that carries a control character or a lone surrogate (the knock
+ * message may carry newlines), or null. Postgres text cannot hold U+0000 and a lone surrogate is not valid UTF-8:
+ * such a row must never be attempted. Exported for the test that proves this last guard.
+ */
+export function loggableRowProblem(row: Record<string, unknown>): string | null {
+  for (const [field, value] of Object.entries(row)) {
+    if (hasForbiddenText(value, field === 'knockMessage' ? '\n' : '')) return field;
+  }
+  return null;
+}
+
 class DoorGoneError extends Error {
   constructor() {
     super('Door no longer exists');
@@ -709,6 +736,12 @@ function hasForbiddenText(value: unknown, allowed = ''): boolean {
     if (!allowed.includes(m)) return true;
   }
   return false;
+}
+
+function passFieldTooLong(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const obj = raw as Record<string, unknown>;
+  return [obj.passId, obj.ownerAddress].some((v) => typeof v === 'string' && v.length > MAX_LOGGED_PASS_FIELD);
 }
 
 /** The pass fields the server reads (string ones), checked like the knock: none may carry control characters. */
@@ -816,11 +849,16 @@ export async function openDoor(
   // the visit would go unlogged. Signatures may keep the whitespace wallets wrap them with (the verifier strips it
   // and the log stores the canonical form), nothing else.
   if (hasForbiddenText(rawKnockMessage, '\n') || hasForbiddenText(rawVisitorSignature, '\t\n\r') || passHasForbiddenText(body.pass)) {
+    return { ...INVALID_CHARACTERS };
+  }
+  // A refused pass logs its passId and owner address; longer than the log keeps, they would be cut, and a cut can
+  // split a surrogate pair. Refused here, before the challenge is consumed, so nothing is ever cut.
+  if (passFieldTooLong(body.pass)) {
     return {
       ok: false,
       status: 400,
-      error: 'Knock and pass fields must not contain control characters or broken Unicode',
-      code: 'invalid_characters',
+      error: `pass.passId and pass.ownerAddress must be at most ${MAX_LOGGED_PASS_FIELD} characters`,
+      code: 'pass_field_too_long',
     };
   }
 
@@ -1051,28 +1089,31 @@ export async function openDoor(
         const serverSig = signDoorAttestation(attestationKey.seed, entryHash);
         const serverKid = attestationKey.kid;
 
-        await tx.doorVisitLog.create({
-          data: {
-            id,
-            doorId: door.id,
-            blockHeight: door.blockHeight,
-            parcelTxIndex: door.parcelTxIndex,
-            seq,
-            visitorAddress: normalizedVisitor,
-            decision: decided.decision,
-            authMethod: decided.authMethod,
-            passId: decided.passId,
-            passOwnerAddress: decided.passOwnerAddress,
-            passSignature: passSignatureForLog,
-            knockMessage,
-            visitorSignature: loggedVisitorSignature,
-            prevHash,
-            entryHash,
-            serverSig,
-            serverKid,
-            occurredAt,
-          },
-        });
+        const rowData = {
+          id,
+          doorId: door.id,
+          blockHeight: door.blockHeight,
+          parcelTxIndex: door.parcelTxIndex,
+          seq,
+          visitorAddress: normalizedVisitor,
+          decision: decided.decision,
+          authMethod: decided.authMethod,
+          passId: decided.passId,
+          passOwnerAddress: decided.passOwnerAddress,
+          passSignature: passSignatureForLog,
+          knockMessage,
+          visitorSignature: loggedVisitorSignature,
+          prevHash,
+          entryHash,
+          serverSig,
+          serverKid,
+          occurredAt,
+        };
+        // Last guard, meant to be unreachable: text Postgres cannot store is refused instead of inserted.
+        const problem = loggableRowProblem(rowData);
+        if (problem) throw new UnloggableRowError(problem);
+
+        await tx.doorVisitLog.create({ data: rowData });
 
         return {
           id,
@@ -1097,6 +1138,10 @@ export async function openDoor(
   } catch (err) {
     if (err instanceof DoorGoneError) {
       return { ok: false, status: 404, error: 'Door not found', code: 'not_found' };
+    }
+    if (err instanceof UnloggableRowError) {
+      console.error('[doors] openDoor refused an unloggable row field:', err.field);
+      return { ...INVALID_CHARACTERS };
     }
     console.error('[doors] openDoor log transaction failed:', err instanceof Error ? err.message : err);
     return {

@@ -134,6 +134,23 @@ export function checkPassStatic(
   };
 }
 
+/** The longest `passId` / pass owner address the log keeps (UTF-16 units); the door refuses longer ones before logging. */
+export const MAX_LOGGED_PASS_FIELD = 128;
+
+/**
+ * Cut a string to at most `maxUnits` UTF-16 units without splitting a surrogate pair (a cut pair would leave a lone
+ * surrogate, which Postgres cannot store as UTF-8 text). Defensive: the door refuses over-long fields first.
+ */
+export function cutCodePoints(value: string, maxUnits: number): string {
+  if (value.length <= maxUnits) return value;
+  let out = '';
+  for (const ch of value) {
+    if (out.length + ch.length > maxUnits) break;
+    out += ch;
+  }
+  return out;
+}
+
 function passAuditFields(pass: SignedDoorPass | null | undefined): {
   passId: string | null;
   passOwnerAddress: string | null;
@@ -143,14 +160,15 @@ function passAuditFields(pass: SignedDoorPass | null | undefined): {
     return { passId: null, passOwnerAddress: null, passSignature: null };
   }
   return {
-    passId: typeof pass.passId === 'string' && pass.passId.length > 0 ? pass.passId.slice(0, 128) : null,
+    passId:
+      typeof pass.passId === 'string' && pass.passId.length > 0 ? cutCodePoints(pass.passId, MAX_LOGGED_PASS_FIELD) : null,
     passOwnerAddress:
       typeof pass.ownerAddress === 'string' && pass.ownerAddress.trim().length > 0
-        ? normalizeAddress(pass.ownerAddress).slice(0, 128)
+        ? cutCodePoints(normalizeAddress(pass.ownerAddress), MAX_LOGGED_PASS_FIELD)
         : null,
     passSignature:
       typeof pass.ownerSignature === 'string' && pass.ownerSignature.length > 0
-        ? pass.ownerSignature.slice(0, 4096)
+        ? cutCodePoints(pass.ownerSignature, 4096)
         : null,
   };
 }

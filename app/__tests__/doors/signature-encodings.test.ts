@@ -26,7 +26,8 @@ jest.mock('@/lib/ownership-gate', () => ({
   requireVerifiedBlock: async () => ({ ok: false, status: 403 }),
 }));
 
-import { getDoorVisitLogs, issueDoorChallenge, openDoor, type DoorDb } from '@/lib/doors/server';
+import { getDoorVisitLogs, issueDoorChallenge, loggableRowProblem, openDoor, type DoorDb } from '@/lib/doors/server';
+import { cutCodePoints, evaluateDoorPolicy } from '@/lib/doors/policy';
 import { buildPassMessage } from '@/lib/doors/crypto';
 import { verifiedBip322Signature, verifyBip322 } from '@/lib/bip322';
 import { verifyBip322Signature } from '@/lib/bip322-verify';
@@ -139,10 +140,17 @@ function signedBy(message: string, wallet?: SimWallet): { wallet: SimWallet; sig
 const logsOf = (db: DoorDb) => (db as any).__logs as any[];
 const challengesOf = (db: DoorDb) => (db as any).__challenges as any[];
 
-/** Postgres `text` cannot hold U+0000: an insert carrying one fails like this (the double behaves the same). */
+/**
+ * Postgres `text` cannot hold U+0000, and a lone surrogate is not valid UTF-8: an insert carrying either fails
+ * (the double throws the same way).
+ */
 function rejectNul(data: Record<string, unknown>) {
   for (const v of Object.values(data)) {
-    if (typeof v === 'string' && v.includes('\u0000')) throw new Error('invalid byte sequence for encoding "UTF8": 0x00');
+    if (typeof v !== 'string') continue;
+    if (v.includes('\u0000')) throw new Error('invalid byte sequence for encoding "UTF8": 0x00');
+    if (/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(v)) {
+      throw new Error('invalid byte sequence for encoding "UTF8": lone surrogate');
+    }
   }
 }
 
@@ -489,5 +497,86 @@ describe('round 9: control characters and unverified pass signatures (database d
     );
     expect(res).toMatchObject({ ok: true, data: { authMethod: 'owner_pass' } });
     expect(logsOf(db)[0].passSignature).toBe(sig);
+  });
+});
+
+describe('round 10: no pass field is ever cut in half (straddling surrogate pair)', () => {
+  const EMOJI = '\u{1F600}'; // one code point, two UTF-16 units
+  const STRADDLE = 'a'.repeat(127) + EMOJI; // 129 units: a cut at 128 would leave a lone high surrogate
+
+  async function strangerPass(over: Record<string, unknown>) {
+    const owner = makeWallet('p2tr');
+    const guest = makeWallet('p2tr');
+    mockLiveOwner.address = owner.address;
+    const db = memoryDb(owner.address);
+    const knockMessage = await knockMessageFor(db, guest.address);
+    const pass = {
+      v: 1,
+      blockHeight: HEIGHT,
+      parcelTxIndex: 3,
+      doorId: DOOR_ID,
+      visitorAddress: guest.address,
+      ownerAddress: owner.address,
+      passId: 'pass_r10',
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      ownerSignature: 'not-a-signature',
+      ...over,
+    };
+    const res = await openDoor(
+      { blockHeight: HEIGHT, doorId: DOOR_ID, body: { visitorAddress: guest.address, knockMessage, visitorSignature: sign(guest.privKey, guest.address, knockMessage), pass } },
+      db,
+    );
+    return { res, db };
+  }
+
+  const TOO_LONG = {
+    ok: false,
+    status: 400,
+    error: 'pass.passId and pass.ownerAddress must be at most 128 characters',
+    code: 'pass_field_too_long',
+  };
+
+  it('R10-1a passId of 127 letters and an emoji (129 units): 400 before the challenge is consumed, no row', async () => {
+    const { res, db } = await strangerPass({ passId: STRADDLE });
+    expect(res).toEqual(TOO_LONG);
+    expect(challengesOf(db)[0].consumedAt).toBeNull();
+    expect(logsOf(db)).toHaveLength(0);
+  });
+
+  it('R10-1b ownerAddress of 129 units ending in an emoji: 400, challenge unspent', async () => {
+    const { res, db } = await strangerPass({ ownerAddress: 'bc1q' + 'a'.repeat(123) + EMOJI });
+    expect(res).toEqual(TOO_LONG);
+    expect(challengesOf(db)[0].consumedAt).toBeNull();
+  });
+
+  it('R10-1c a 128-unit passId ending in an emoji is logged whole (refused visit, row written)', async () => {
+    const id = 'a'.repeat(126) + EMOJI;
+    const { res, db } = await strangerPass({ passId: id });
+    expect(res).toMatchObject({ ok: false, status: 403, code: 'door_denied' });
+    expect(logsOf(db)[0].passId).toBe(id);
+  });
+
+  it('R10-1d the policy audit cut never splits a pair (code-point safe), called directly', () => {
+    const out = evaluateDoorPolicy({
+      door: { id: DOOR_ID, blockHeight: HEIGHT, parcelTxIndex: 3, enabled: true, allowList: [], revokedPassIds: [], policyOwnerAddress: 'bc1qx' } as any,
+      visitorAddress: 'bc1qvisitor',
+      pass: { passId: STRADDLE, ownerAddress: 'bc1q' + 'b'.repeat(123) + EMOJI, ownerSignature: 'x' } as any,
+      nowMs: Date.now(),
+      visitorOwnership: 'not_owner',
+    });
+    expect(out).toMatchObject({ status: 'deny' });
+    const o = out as { passId: string; passOwnerAddress: string };
+    expect(o.passId).toBe('a'.repeat(127));
+    expect(o.passOwnerAddress).toBe('bc1q' + 'b'.repeat(123));
+    expect(cutCodePoints(STRADDLE, 128)).toBe('a'.repeat(127));
+    expect(cutCodePoints('ab', 128)).toBe('ab');
+  });
+
+  it('R10-1e the last guard before the insert names the field with a lone surrogate or a control character', () => {
+    expect(loggableRowProblem({ passId: 'x\uD83D', knockMessage: 'a\nb' })).toBe('passId');
+    expect(loggableRowProblem({ passOwnerAddress: '\uDE00x' })).toBe('passOwnerAddress');
+    expect(loggableRowProblem({ visitorSignature: 'ab\u0000' })).toBe('visitorSignature');
+    expect(loggableRowProblem({ passSignature: 'a\nb' })).toBe('passSignature');
+    expect(loggableRowProblem({ knockMessage: 'line1\nline2', passId: 'a' + EMOJI, seq: 1, occurredAt: new Date() })).toBeNull();
   });
 });
