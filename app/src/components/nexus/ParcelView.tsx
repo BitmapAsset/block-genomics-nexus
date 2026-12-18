@@ -12,7 +12,8 @@ import { type RealBlockData } from '@/lib/blockchainApi';
 import { useBlockLayoutData, LAYOUT_FADE_MS } from '@/hooks/useBlockLayoutData';
 import { packSquares } from '@/lib/square-packing';
 import { completeSatTotals, estimatedSquareSize, logTxSize, txSatsToSizes, worldRects } from '@/lib/bitmap-layout';
-import { blockMoney, parcelValueBtc } from '@/lib/parcel-figures';
+import { blockMoney, formatBtc, parcelValueBtc } from '@/lib/parcel-figures';
+import { footprintBounds, parcelAtPoint, parcelEdges, pickerRect, pickerView, showcaseParcel, WALK_STANDOFF, walkTeleportTarget } from '@/lib/parcel-geometry';
 import Helix from '../dna/Helix';
 import CrownShield, { type ShieldTier } from '../CrownShield';
 import { useGlobalWallet } from '@/context/GlobalWalletContext';
@@ -198,15 +199,6 @@ function mondrianLayout(items: TreemapItem[], blockSize: number): TreemapRect[] 
   return worldRects({ squares: packed.squares, width: packed.contentWidth, height: packed.gridHeight }, blockSize);
 }
 
-/** A ₿ figure, or the not-fetched text when it is unknown (null). */
-function btcOr(btc: number | null, dp: number, unknown: string): string {
-  return btc === null ? unknown : `₿ ${btc.toFixed(dp)}`;
-}
-
-/** A parcel's footprint edges in world units (x/z are its centre). */
-function parcelEdges(p: { x: number; z: number; width: number; depth: number }) {
-  return { minX: p.x - p.width / 2, maxX: p.x + p.width / 2, minZ: p.z - p.depth / 2, maxZ: p.z + p.depth / 2 };
-}
 
 /* ═══════════════════════════════════════════
    DATA LAYER
@@ -2155,17 +2147,7 @@ function EstateMiniMap({ allParcels, ownedIndices, selectedParcels, onToggleParc
   const [hoveredParcel, setHoveredParcel] = useState<ParcelData | null>(null);
 
   // Compute bounds
-  const bounds = useMemo(() => {
-    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
-    for (const p of allParcels) {
-      const e = parcelEdges(p);
-      if (e.minX < minX) minX = e.minX;
-      if (e.minZ < minZ) minZ = e.minZ;
-      if (e.maxX > maxX) maxX = e.maxX;
-      if (e.maxZ > maxZ) maxZ = e.maxZ;
-    }
-    return { minX, minZ, maxX, maxZ, w: maxX - minX, h: maxZ - minZ };
-  }, [allParcels]);
+  const bounds = useMemo(() => footprintBounds(allParcels), [allParcels]);
 
   // Draw the bitmap
   useEffect(() => {
@@ -2186,17 +2168,11 @@ function EstateMiniMap({ allParcels, ownedIndices, selectedParcels, onToggleParc
     ctx.fillRect(0, 0, cw, ch);
 
     // Scale to fit with zoom + pan
-    const scale = Math.min(cw / bounds.w, ch / bounds.h) * 0.92 * zoom;
-    const offsetX = (cw - bounds.w * scale) / 2 + pan.x;
-    const offsetY = (ch - bounds.h * scale) / 2 + pan.y;
+    const view = pickerView(bounds, cw, ch, zoom, pan);
 
     // The parcels already carry the canonical half-cell gap (layoutRects).
     for (const p of allParcels) {
-      const e = parcelEdges(p);
-      const px = (e.minX - bounds.minX) * scale + offsetX;
-      const py = (e.minZ - bounds.minZ) * scale + offsetY;
-      const pw = p.width * scale;
-      const ph = p.depth * scale;
+      const { px, py, pw, ph } = pickerRect(p, bounds, view);
 
       if (pw < 0.3 || ph < 0.3) continue;
 
@@ -2255,22 +2231,8 @@ function EstateMiniMap({ allParcels, ownedIndices, selectedParcels, onToggleParc
     const rect = canvas.getBoundingClientRect();
     const mx = clientX - rect.left;
     const my = clientY - rect.top;
-    const cw = canvas.clientWidth;
-    const ch = canvas.clientHeight;
-    const scale = Math.min(cw / bounds.w, ch / bounds.h) * 0.92 * zoom;
-    const offsetX = (cw - bounds.w * scale) / 2 + pan.x;
-    const offsetY = (ch - bounds.h * scale) / 2 + pan.y;
-
-    for (let i = allParcels.length - 1; i >= 0; i--) {
-      const p = allParcels[i];
-      const e = parcelEdges(p);
-      const px = (e.minX - bounds.minX) * scale + offsetX;
-      const py = (e.minZ - bounds.minZ) * scale + offsetY;
-      const pw = p.width * scale;
-      const ph = p.depth * scale;
-      if (mx >= px && mx <= px + pw && my >= py && my <= py + ph) return p;
-    }
-    return null;
+    const view = pickerView(bounds, canvas.clientWidth, canvas.clientHeight, zoom, pan);
+    return parcelAtPoint(allParcels, bounds, view, mx, my);
   }, [allParcels, bounds, zoom, pan]);
 
   const handleClick = (e: React.MouseEvent) => {
@@ -2862,15 +2824,15 @@ function StreetWalker({ active, parcels, teleportTo, runLocked, telemetry }: {
   const findSpawnPos = useCallback((): [number, number] => {
     const coinbase = parcels.find(p => p.txIndex === 0);
     if (coinbase) {
-      // Spawn just in front of coinbase (negative Z side = "south" edge)
+      // Spawn just in front of the coinbase, off its north edge (−z; +z is south)
       const cb = parcelEdges(coinbase);
       const x = coinbase.x;
-      const z = cb.minZ - 0.03;
+      const z = cb.minZ - WALK_STANDOFF;
       if (!collides(x, z, 0.3 / METERS_PER_UNIT)) return [x, z];
       // Try other sides
-      const z2 = cb.maxZ + 0.03;
+      const z2 = cb.maxZ + WALK_STANDOFF;
       if (!collides(x, z2, 0.3 / METERS_PER_UNIT)) return [x, z2];
-      const x2 = cb.minX - 0.03;
+      const x2 = cb.minX - WALK_STANDOFF;
       if (!collides(x2, coinbase.z, 0.3 / METERS_PER_UNIT)) return [x2, coinbase.z];
     }
     return [-BLOCK_HALF - 0.03, -BLOCK_HALF - 0.03];
@@ -2898,13 +2860,12 @@ function StreetWalker({ active, parcels, teleportTo, runLocked, telemetry }: {
   useEffect(() => {
     if (!active || !teleportTo || teleportTo.txIndex === lastTeleportId.current) return;
     lastTeleportId.current = teleportTo.txIndex;
-    const targetX = teleportTo.x;
-    const targetZ = teleportTo.z - teleportTo.depth / 2 - 0.03; // just in front
+    // Just outside the parcel's north edge, facing its centre (lib/parcel-geometry).
+    const target = walkTeleportTarget(teleportTo);
     warpStart.current.copy(camera.position);
-    warpEnd.current.set(targetX, EYE_HEIGHT, targetZ);
+    warpEnd.current.set(target.x, EYE_HEIGHT, target.z);
     warpProgress.current = 0;
-    // Face toward the parcel center
-    warpYawTarget.current = Math.atan2(-(teleportTo.x - targetX), -(teleportTo.z - targetZ));
+    warpYawTarget.current = target.yaw;
     warping.current = true;
   }, [active, teleportTo, camera]);
 
@@ -5397,8 +5358,7 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
   const showcaseInput = useMemo(() =>
     parcels.length > SHOWCASE_MAX_PARCELS
       ? []
-      // ShowcaseCity takes the parcel's min corner (createBuilding centres on x + width / 2).
-      : parcels.map(p => ({ txIndex: p.txIndex, x: p.x - p.width / 2, z: p.z - p.depth / 2, width: p.width, depth: p.depth, bytes: p.bytes, isCoinbase: p.isCoinbase })),
+      : parcels.map(p => showcaseParcel({ txIndex: p.txIndex, x: p.x, z: p.z, width: p.width, depth: p.depth, bytes: p.bytes, isCoinbase: p.isCoinbase })),
     [parcels]
   );
   const showcaseBuildings = useShowcaseBuildings(blockHeight, showcaseInput);
@@ -6088,7 +6048,7 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
               <div className="flex justify-between gap-6"><span>Dimensions</span><span style={{ color: '#e2e8f0' }}>{fmtDim(hoveredParcel.width)}m × {fmtDim(hoveredParcel.depth)}m</span></div>
               <div className="flex justify-between gap-6"><span>Total Area</span><span style={{ color: '#e2e8f0' }}>{hoveredParcel.areaSqMeters.toLocaleString()} m²</span></div>
               <div className="flex justify-between gap-6"><span>Height</span><span style={{ color: '#e2e8f0' }}>{hoveredParcel.heightMeters.toFixed(0)}m</span></div>
-              <div className="flex justify-between gap-6"><span>Value</span><span style={{ color: '#e2e8f0' }}>{btcOr(parcelValueBtc(hoveredParcel), 4, 'not fetched yet')}</span></div>
+              <div className="flex justify-between gap-6"><span>Value</span><span style={{ color: '#e2e8f0' }}>{formatBtc(parcelValueBtc(hoveredParcel), 4, 'not fetched yet')}</span></div>
               <div className="flex justify-between gap-6"><span>{hoveredParcel.isCoinbase ? 'Subsidy + fees' : 'Fee'}</span><span style={{ color: '#e2e8f0' }}>{hoveredParcel.valueKnown ? `₿ ${hoveredParcel.value.toFixed(4)}` : 'not fetched yet'}</span></div>
               <div className="flex justify-between gap-6"><span>Size</span><span style={{ color: '#e2e8f0' }}>{hoveredParcel.bytes.toLocaleString()} vB</span></div>
               {parcelCustomizations.has(hoveredParcel.txIndex) && (
@@ -6185,8 +6145,8 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
 
             <div className="px-4 py-3 space-y-2 text-xs font-mono" style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
               <PropRow label="PARCELS / TXS" value={dataSource === 'real' && realBlock ? realBlock.txCount.toLocaleString() : NOT_FETCHED} />
-              <PropRow label="VALUE" value={btcOr(blockFigures.valueBtc, 4, '— not fetched yet')} highlight />
-              <PropRow label="SUBSIDY + FEES" value={btcOr(blockFigures.subsidyPlusFeesBtc, 4, '— not fetched yet')} />
+              <PropRow label="VALUE" value={formatBtc(blockFigures.valueBtc, 4, '— not fetched yet')} highlight />
+              <PropRow label="SUBSIDY + FEES" value={formatBtc(blockFigures.subsidyPlusFeesBtc, 4, '— not fetched yet')} />
               <PropRow label="VBYTES" value={blockStats.vbytes !== undefined ? blockStats.vbytes.toLocaleString() : NOT_FETCHED} />
               <PropRow label="HEIGHT" value={blockHeight.toLocaleString()} />
               <PropRow label="HASH" value={blockStats.hash ? `${blockStats.hash.slice(0, 4)}...${blockStats.hash.slice(-4)}` : NOT_FETCHED} />
@@ -6304,7 +6264,7 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
                   </>
                 )}
                 <PropRow label="TYPE" value={displayParcel.isCoinbase ? 'Coinbase' : 'Standard'} />
-                <PropRow label="VALUE" value={btcOr(parcelValueBtc(displayParcel), 6, '— not fetched yet')} />
+                <PropRow label="VALUE" value={formatBtc(parcelValueBtc(displayParcel), 6, '— not fetched yet')} />
                 <PropRow label={displayParcel.isCoinbase ? 'SUBSIDY + FEES' : 'FEE'} value={displayParcel.valueKnown ? `₿ ${displayParcel.value.toFixed(6)}` : '— not fetched yet'} />
                 <PropRow label="SIZE" value={`${displayParcel.bytes.toLocaleString()} vB`} />
                 <PropRow label="DIMENSIONS" value={`${fmtDim(displayParcel.width)}m × ${fmtDim(displayParcel.depth)}m`} />

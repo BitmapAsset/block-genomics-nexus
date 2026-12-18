@@ -10,7 +10,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { blockMoney, parcelValueBtc, type ParcelMoney } from '@/lib/parcel-figures';
+import { blockMoney, formatBtc, parcelValueBtc, type ParcelMoney } from '@/lib/parcel-figures';
 
 const SUBSIDY_SATS = 312_500_000; // 3.125 BTC
 const FEES_SATS = [10_000, 20_000]; // non-coinbase fees
@@ -70,6 +70,44 @@ describe('parcelValueBtc', () => {
   });
 });
 
+describe('edge cases', () => {
+  it('a zero-output transaction is a real zero, printed as one', () => {
+    const parcels = fetchedBlock();
+    parcels[2] = { ...parcels[2], outSats: 0 };
+    const m = blockMoney(parcels);
+    expect(m.valueBtc).toBeCloseTo((SUBSIDY_SATS + FEE_TOTAL + 100_000_000) / 1e8, 12);
+    expect(formatBtc(parcelValueBtc(parcels[2]), 6, 'not fetched yet')).toBe('₿ 0.000000');
+    expect(formatBtc(blockMoney([{ ...parcels[2], isCoinbase: true }]).valueBtc, 4, 'not fetched yet')).toBe('₿ 0.0000');
+  });
+
+  it.each([NaN, -1, Infinity, -Infinity])('outSats %p is unknown, never a figure', (bad) => {
+    expect(parcelValueBtc({ outSats: bad })).toBeNull();
+    const parcels = fetchedBlock();
+    parcels[1] = { ...parcels[1], outSats: bad };
+    expect(blockMoney(parcels).valueBtc).toBeNull();
+    expect(formatBtc(parcelValueBtc({ outSats: bad }), 6, 'not fetched yet')).toBe('not fetched yet');
+  });
+
+  it('a block with no coinbase has no subsidy + fees row, but a VALUE when every output is known', () => {
+    const m = blockMoney(fetchedBlock().slice(1));
+    expect(m.subsidyPlusFeesBtc).toBeNull();
+    expect(m.valueBtc).toBeCloseTo(1.5, 12);
+  });
+
+  it('a coinbase with an unknown output total: no VALUE, the subsidy + fees row stays', () => {
+    const parcels = fetchedBlock();
+    parcels[0] = { ...parcels[0], outSats: null };
+    const m = blockMoney(parcels);
+    expect(m.valueBtc).toBeNull();
+    expect(m.subsidyPlusFeesBtc).toBeCloseTo((SUBSIDY_SATS + FEE_TOTAL) / 1e8, 12);
+  });
+
+  it('formatBtc prints the places asked for', () => {
+    expect(formatBtc(3.12530001, 4, '-')).toBe('₿ 3.1253');
+    expect(formatBtc(null, 4, '— not fetched yet')).toBe('— not fetched yet');
+  });
+});
+
 describe('ParcelView prints these rows (source guard)', () => {
   const SRC = fs.readFileSync(
     path.join(__dirname, '..', '..', 'src', 'components', 'nexus', 'ParcelView.tsx'),
@@ -87,6 +125,13 @@ describe('ParcelView prints these rows (source guard)', () => {
     expect(SRC).toContain('parcelValueBtc(displayParcel)');
     expect(SRC).toContain('parcelValueBtc(hoveredParcel)');
     expect(SRC).toContain("label={displayParcel.isCoinbase ? 'SUBSIDY + FEES' : 'FEE'}");
+  });
+
+  it('the hover labels the fee FEE (Subsidy + fees on the coinbase) and prints it only when known', () => {
+    const line = SRC.split('\n').find((l) => l.includes("hoveredParcel.isCoinbase ? 'Subsidy + fees' : 'Fee'"));
+    expect(line).toBeDefined();
+    expect(line).toMatch(/hoveredParcel\.valueKnown \? `₿ \$\{hoveredParcel\.value\.toFixed\(4\)\}` : 'not fetched yet'/);
+    expect(SRC).toContain("formatBtc(parcelValueBtc(hoveredParcel), 4, 'not fetched yet')");
   });
 
   it('keeps building heights on the same input (owner: heights unchanged)', () => {

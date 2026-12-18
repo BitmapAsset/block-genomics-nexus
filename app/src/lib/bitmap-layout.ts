@@ -117,7 +117,8 @@ export type PixelRect = SpanRect;
  *   pad  = grid / 4, taken twice off the far (east and south) edges, so a square
  *          of side s is (s − 0.5) × grid wide, anchored at its top-left cell corner
  *   x0   = offX + x × grid,  offX = (span − (width × grid − 2 pad)) / 2  (centred on the drawn width)
- *   y0   = offY + y × grid,  offY = (span − (extent × grid − 2 pad)) / 2 = 0 (top-aligned)
+ *   y0   = offY + y × grid,  offY = (span − (extent × grid − 2 pad)) / 2 = pad − grid / 4: exactly 0
+ *          (top-aligned) in the exact form; with `roundPad` it is round(grid / 4) − grid / 4, within ±½ unit
  *
  * Transaction 0 is at the top-left. `roundPad` rounds `pad` to whole units, as
  * the pixel renderer does (`drawRects`); the 3D world uses the exact form.

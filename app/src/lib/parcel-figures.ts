@@ -28,6 +28,11 @@ export function parcelValueBtc(p: Pick<ParcelMoney, 'outSats'>): number | null {
   return typeof s === 'number' && Number.isFinite(s) && s >= 0 ? s / SATS_PER_BTC : null;
 }
 
+/** A ₿ figure to `dp` places, or the not-fetched text when it is unknown (null). Zero is a figure. */
+export function formatBtc(btc: number | null, dp: number, unknown: string): string {
+  return btc === null ? unknown : `₿ ${btc.toFixed(dp)}`;
+}
+
 export interface BlockMoney {
   /** Σ outputs in BTC; null unless every parcel's output total is known. */
   valueBtc: number | null;
