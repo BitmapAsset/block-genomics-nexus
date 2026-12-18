@@ -99,29 +99,79 @@ export function estimatedSquareSize(u: number): number {
   return 5;
 }
 
+/**
+ * A square's rectangle on a `span` × `span` district: x east, y south, measured
+ * from the top-left (north-west) corner, x0 < x1 and y0 < y1.
+ */
+export interface SpanRect { index: number; x0: number; y0: number; x1: number; y1: number }
+
 /** Pixel rectangle of each square in a `px` × `px` image, the canonical way (see `drawRects`). */
-export interface PixelRect { index: number; x0: number; y0: number; x1: number; y1: number }
+export type PixelRect = SpanRect;
 
 /**
- * Where each square lands in a `px` × `px` image, line for line the rule of
- * ordinals-wallet/bitmap-renderer `render_bitmap` (checked there against Magic
- * Eden's images): grid = px / (extent − 0.5), padding = round(grid / 4) taken
- * twice off the far edges (a half-unit gap anchored top-left, bitlodo's
- * `padd = 0.5`), centred horizontally on the content width, top-aligned.
+ * Where each square lands on a `span` × `span` district, line for line the rule
+ * of ordinals-wallet/bitmap-renderer `render_bitmap` (checked there against
+ * Magic Eden's images), without pixel rounding:
+ *
+ *   grid = span / (extent − 0.5)          extent = max(content width, height)
+ *   pad  = grid / 4, taken twice off the far (east and south) edges, so a square
+ *          of side s is (s − 0.5) × grid wide, anchored at its top-left cell corner
+ *   x0   = offX + x × grid,  offX = (span − (width × grid − 2 pad)) / 2  (centred on the drawn width)
+ *   y0   = offY + y × grid,  offY = (span − (extent × grid − 2 pad)) / 2 = 0 (top-aligned)
+ *
+ * Transaction 0 is at the top-left. `roundPad` rounds `pad` to whole units, as
+ * the pixel renderer does (`drawRects`); the 3D world uses the exact form.
  */
-export function drawRects(layout: Pick<BlockLayout, 'squares' | 'width' | 'height'>, px: number): PixelRect[] {
+export function layoutRects(
+  layout: Pick<BlockLayout, 'squares' | 'width' | 'height'>,
+  span: number,
+  roundPad = false,
+): SpanRect[] {
   if (layout.squares.length === 0) return [];
   const { extent } = packFrame({ contentWidth: layout.width, gridHeight: layout.height });
-  const grid = px / (extent - 0.5);
-  const pad = Math.round(grid / 4);
-  const offX = (px - (layout.width * grid - 2 * pad)) / 2;
-  const offY = (px - (extent * grid - 2 * pad)) / 2;
-  const clamp = (v: number) => Math.min(Math.max(v, 0), px);
+  const grid = span / (extent - 0.5);
+  const pad = roundPad ? Math.round(grid / 4) : grid / 4;
+  const offX = (span - (layout.width * grid - 2 * pad)) / 2;
+  const offY = (span - (extent * grid - 2 * pad)) / 2;
   return layout.squares.map(q => ({
     index: q.index,
-    x0: clamp(Math.floor(offX + q.x * grid)),
-    y0: clamp(Math.floor(offY + q.y * grid)),
-    x1: clamp(Math.ceil(offX + (q.x + q.size) * grid - 2 * pad)),
-    y1: clamp(Math.ceil(offY + (q.y + q.size) * grid - 2 * pad)),
+    x0: offX + q.x * grid,
+    y0: offY + q.y * grid,
+    x1: offX + (q.x + q.size) * grid - 2 * pad,
+    y1: offY + (q.y + q.size) * grid - 2 * pad,
+  }));
+}
+
+/**
+ * Where each square lands in a `px` × `px` image: `layoutRects` with the pad
+ * rounded to whole pixels, edges floored / ceiled and clamped to the image.
+ */
+export function drawRects(layout: Pick<BlockLayout, 'squares' | 'width' | 'height'>, px: number): PixelRect[] {
+  const clamp = (v: number) => Math.min(Math.max(v, 0), px);
+  return layoutRects(layout, px, true).map(r => ({
+    index: r.index,
+    x0: clamp(Math.floor(r.x0)),
+    y0: clamp(Math.floor(r.y0)),
+    x1: clamp(Math.ceil(r.x1)),
+    y1: clamp(Math.ceil(r.y1)),
+  }));
+}
+
+/** A parcel's footprint in the 3D district: centre (x, z), origin at the district centre, +z south. */
+export interface WorldRect { index: number; x: number; z: number; width: number; depth: number }
+
+/**
+ * The 3D district's parcels: `layoutRects` on a `blockSize` district, moved so
+ * the district centre is the origin. Seen from above (+x east, +z south) it
+ * overlays the 2D thumbnail of the same block.
+ */
+export function worldRects(layout: Pick<BlockLayout, 'squares' | 'width' | 'height'>, blockSize: number): WorldRect[] {
+  const half = blockSize / 2;
+  return layoutRects(layout, blockSize).map(r => ({
+    index: r.index,
+    x: (r.x0 + r.x1) / 2 - half,
+    z: (r.y0 + r.y1) / 2 - half,
+    width: r.x1 - r.x0,
+    depth: r.y1 - r.y0,
   }));
 }
