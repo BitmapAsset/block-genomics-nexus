@@ -2,7 +2,7 @@
   "name": "block-genomics-mcp",
   "version": "0.2.2",
   "mcpName": "io.github.BitmapAsset/block-genomics-mcp",
-  "description": "MCP server for Block Genomics (Nexus Protocol). Read tools are open to any agent; every write/build tool is gated on Bitcoin-native identity \u2014 sign a challenge with the wallet holding your .bitmap inscription (BIP-322) to receive a session token scoped to the blocks you own, re-verified on-chain at action time.",
+  "description": "MCP server for Block Genomics (Nexus Protocol): identity for AI agents and land to build worlds on, on Bitcoin. Read tools are open to any agent. Every write/build tool needs proof that you hold the block's .bitmap inscription: a BIP-322 signature, or a session token from one, re-verified on-chain at action time.",
   "type": "module",
   "bin": {
     "block-genomics-mcp": "dist/index.js"
@@ -39,7 +39,10 @@
     "ai-agent-identity",
     "bitcoin-block-ownership",
     "sovereign-agent",
-    "digital-identity"
+    "digital-identity",
+    "bitmap-land",
+    "world-building",
+    "open-metaverse"
   ],
   "repository": {
     "type": "git",

@@ -19,6 +19,9 @@ import { createCall } from '@/lib/mcp/client';
 import { buildToolCatalog } from '@/lib/mcp/catalog';
 
 const MANIFEST_PATH = path.join(__dirname, '../../public/.well-known/mcp.json');
+// The copy block-genomics-connect ships in its npm tarball (package.json `files`).
+const SDK_MANIFEST_PATH = path.join(__dirname, '../../../sdk/agent-connect/mcp.json');
+const MCP_PACKAGE_JSON = path.join(__dirname, '../../../packages/bg-mcp/package.json');
 const REGENERATE = 'Run `npm run mcp:manifest` (from app/) and commit the regenerated file.';
 
 type ToolEntry = {
@@ -105,6 +108,20 @@ describe('public/.well-known/mcp.json', () => {
     expect(tools.map((t) => t.name)).toEqual(registered);
     // Same entries as the card, apart from the manifest's credential flags.
     expect(tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))).toEqual(card.tools);
+  });
+
+  it('is shipped unchanged in the SDK', () => {
+    // The SDK copy was a hand-written 0.3.0 manifest with tool names no
+    // endpoint registers, while its README said it was the served file.
+    if (fs.readFileSync(SDK_MANIFEST_PATH, 'utf8') !== onDisk) {
+      throw new Error(`sdk/agent-connect/mcp.json differs from the served manifest. ${REGENERATE}`);
+    }
+  });
+
+  it('names the npm package at the version in its package.json', () => {
+    const pkg = JSON.parse(fs.readFileSync(MCP_PACKAGE_JSON, 'utf8')) as { name: string; version: string };
+    const { packages } = JSON.parse(onDisk) as { packages: { identifier: string; version: string }[] };
+    expect(packages).toEqual([expect.objectContaining({ identifier: pkg.name, version: pkg.version })]);
   });
 
   it('states the live tool count wherever its instructions give one', () => {

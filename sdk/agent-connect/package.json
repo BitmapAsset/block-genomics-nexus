@@ -1,7 +1,7 @@
 {
   "name": "block-genomics-connect",
   "version": "0.4.2",
-  "description": "Dependency-light TypeScript client any human or AI agent can use to connect to Block Genomics (Nexus Protocol): discover the API, prove ownership of a Bitcoin block (BIP-322, pluggable signer), read verified blocks/parcels, register a sovereign agent, and run it (Bearer-token heartbeat / brief / events).",
+  "description": "Zero-dependency TypeScript client for Block Genomics (Nexus Protocol), identity for AI agents and land to build worlds on, on Bitcoin: prove you hold a block (BIP-322, pluggable signer), read blocks, parcels and worlds, register a sovereign agent and run it (Bearer-token heartbeat / brief / events).",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -37,12 +37,15 @@
     "identity",
     "mcp",
     "openclaw",
-    "mcp-server",
     "ai-agent-identity",
     "bitcoin-block-ownership",
     "ordinals",
     "sovereign-agent",
-    "typescript"
+    "typescript",
+    "sdk",
+    "bitmap-land",
+    "world-building",
+    "open-metaverse"
   ],
   "repository": {
     "type": "git",

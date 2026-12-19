@@ -2,7 +2,7 @@
   "name": "bitmap-resolver",
   "version": "0.1.0",
   "private": true,
-  "description": "First-is-valid N.bitmap deed resolver with proof bundles. LiveOCI rules (versioned rule id), OCI below 942,000, self-verified block walk above it. Zero runtime dependencies; Node >= 20 and browsers.",
+  "description": "First-is-valid N.bitmap deed resolver with proof bundles, the deed check behind Block Genomics land and agent identity. LiveOCI rules (versioned rule id), OCI below 942,000, self-verified block walk above it. Zero runtime dependencies; Node >= 20 and browsers.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -40,7 +40,10 @@
     "bitmap-land",
     "bitcoin-block-ownership",
     "ai-agent-identity",
-    "block-genomics"
+    "block-genomics",
+    "nexus-protocol",
+    "liveoci",
+    "proof-bundle"
   ],
   "repository": {
     "type": "git",

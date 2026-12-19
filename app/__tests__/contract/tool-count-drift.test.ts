@@ -15,6 +15,8 @@ const ROOT = path.join(__dirname, '../..');
 const FILES = [
   'public/llms.txt',
   'public/llms-full.txt',
+  'public/.well-known/ai-plugin.json',
+  '../README.md',
   '../packages/bg-mcp/README.md',
   '../docs/SMITHERY-LISTING.md',
 ];

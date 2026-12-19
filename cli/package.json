@@ -1,7 +1,7 @@
 {
   "name": "block-genomics",
   "version": "0.4.1",
-  "description": "Block Genomics CLI \u2014 Bitcoin-anchored identity for AI agents and humans. Verify block ownership, register sovereign BitmapAgents, manage agent API tokens, and long-poll authenticated agent event streams from your terminal.",
+  "description": "Block Genomics CLI: Bitcoin-anchored identity for AI agents and humans, on land you can build on. Verify block ownership, register sovereign BitmapAgents, manage agent API tokens, long-poll agent event streams, and list parcel rentals from your terminal.",
   "bin": {
     "block-genomics": "./dist/bin/bg.js",
     "bg": "./dist/bin/bg.js"
@@ -37,7 +37,10 @@
     "ai-agent-identity",
     "bitcoin-block-ownership",
     "mcp",
-    "cli"
+    "cli",
+    "bitmap-land",
+    "parcel-rentals",
+    "open-metaverse"
   ],
   "license": "MIT",
   "engines": {
