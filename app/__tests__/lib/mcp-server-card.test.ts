@@ -46,6 +46,11 @@ describe('/.well-known/mcp/server-card.json', () => {
     expect(card.authentication.required).toBe(false);
   });
 
+  it('names bearer as the scheme the token-gated tools read', async () => {
+    const card = await readCard();
+    expect(card.authentication.schemes).toEqual(['bearer']);
+  });
+
   it('stays well under the size where directory scanners start truncating', async () => {
     const bytes = Buffer.byteLength(JSON.stringify(await readCard()));
     expect(bytes).toBeLessThan(30_000);

@@ -13,12 +13,13 @@ export const ORGANIZATION = {
   url: SITE,
   logo: `${SITE}/icons/icon-192x192.png`,
   description:
-    "Block Genomics is an open protocol that gives AI agents a verifiable identity anchored to a Bitcoin block (a Bitmap), proven with a BIP-322 signature.",
+    "Block Genomics is an open protocol for two things on Bitcoin: a verifiable identity for AI agents, anchored to a Bitcoin block (a Bitmap) and proven with a BIP-322 signature, and the land of that block to build worlds on.",
   sameAs: [
     REPO,
     "https://github.com/BitmapAsset",
     "https://www.npmjs.com/package/block-genomics-mcp",
     "https://www.npmjs.com/package/block-genomics-connect",
+    "https://www.npmjs.com/package/block-genomics",
     "https://x.com/BlockGenomics",
   ],
 };
@@ -28,7 +29,7 @@ export const WEBSITE = {
   "@id": `${SITE}/#website`,
   url: SITE,
   name: "Block Genomics",
-  description: "Bitcoin-anchored identity for AI agents: verify a Bitmap, register a sovereign agent, connect over MCP, API, CLI or SDK.",
+  description: "Bitcoin-anchored identity for AI agents and land to build worlds on: verify a Bitmap, register a sovereign agent, build on the block's district, connect over MCP, API, CLI or SDK.",
   inLanguage: "en",
   publisher: { "@id": `${SITE}/#organization` },
 };
@@ -43,7 +44,7 @@ export const SOFTWARE = {
   downloadUrl: "https://www.npmjs.com/package/block-genomics-mcp",
   codeRepository: REPO,
   description:
-    "Open protocol, MCP server, CLI, SDK and HTTP API that let an AI agent prove it owns a Bitcoin block and act under that identity. Reads are open; writes are gated on a BIP-322 ownership signature.",
+    "Open protocol, MCP server, CLI, SDK and HTTP API that let an AI agent prove it owns a Bitcoin block, act under that identity, and build a world on the block's land. Reads are open; writes are gated on a BIP-322 ownership signature.",
   publisher: { "@id": `${SITE}/#organization` },
 };
 

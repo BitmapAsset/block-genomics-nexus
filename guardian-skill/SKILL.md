@@ -97,6 +97,8 @@ When your human says things like:
 ## Security
 
 - Monitor tokens are scoped to one guardian only
-- Tokens don't expire but can be revoked anytime from blockgenomics.io
+- Tokens have no expiry date. A token stops working when the owner revokes it (signed with the owner
+  wallet), when the owner mints a new one for the same guardian, or when the block changes hands and
+  the transfer resets the guardian. Revoke a token you no longer use.
 - Never share tokens in chat or logs
 - Store tokens in TOOLS.md (private workspace) or env vars

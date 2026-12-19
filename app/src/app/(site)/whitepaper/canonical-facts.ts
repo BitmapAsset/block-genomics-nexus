@@ -49,6 +49,12 @@ export const TRUTH_SURFACES: readonly string[] = [
   "docs/WHITE-PAPER-PDF-READY.md",
   "docs/WHITE-PAPER-print.md",
   "docs/flowchart.html",
+  // What agents fetch first: the short and full context files and the two
+  // well-known manifests (mcp.json is generated from src/lib/mcp/manifest.ts).
+  "app/public/llms.txt",
+  "app/public/llms-full.txt",
+  "app/public/.well-known/ai-plugin.json",
+  "app/public/.well-known/mcp.json",
 ];
 
 export type QuantityFact = {

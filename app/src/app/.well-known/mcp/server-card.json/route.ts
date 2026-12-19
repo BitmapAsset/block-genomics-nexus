@@ -26,9 +26,12 @@ export function GET() {
   return Response.json(
     {
       serverInfo: SERVER_INFO,
-      // Read tools are open; the write tools read a bearer token off the
-      // connection when called, which is not an auth requirement to connect.
-      authentication: { required: false, schemes: [] },
+      // Connecting is open (`required: false`): an anonymous tools/list gets
+      // every tool and the read tools answer. The session, agent and owner
+      // tools read a bearer token (bg_vfy_ or bg_agent_) off the connection
+      // when called, so `bearer` is the one scheme a caller may send. It
+      // matches the Authorization header that mcp.json's remote declares.
+      authentication: { required: false, schemes: ['bearer'] },
       tools,
       resources: [],
       prompts: [],

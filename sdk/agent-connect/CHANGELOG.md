@@ -8,6 +8,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The bundled `mcp.json` is the manifest the site serves.** It was an older
+  hand-written file (version 0.3.0, tool names without the `bg_` prefix) that
+  no MCP endpoint registers. It is now a byte-identical copy of
+  `https://blockgenomics.io/.well-known/mcp.json`, written by
+  `npm run mcp:manifest` in `app/` and checked in CI.
+
 - **`OwnershipResult` now says what the API says during a chain outage.**
   `match` is typed `boolean | null` (the API sends `null` when no source could
   name the holder; reading it as a boolean meant "does not hold"). The type
