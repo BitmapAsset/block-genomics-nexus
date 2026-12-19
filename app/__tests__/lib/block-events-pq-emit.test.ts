@@ -90,7 +90,7 @@ describe('feature off (BG_EVENT_PQ_SIGNING_KEY unset, empty or blank)', () => {
     const create = jest.spyOn(db.blockEvent, 'create');
     const e = await emitBlockEvent(moved, db);
     expect(e).not.toBeNull();
-    expect(Object.keys(create.mock.calls[0][0].data).sort()).toEqual(OLD_ROW_KEYS);
+    expect(Object.keys((create.mock.calls[0] as any[])[0].data).sort()).toEqual(OLD_ROW_KEYS);
     expect(db.__pqRows).toHaveLength(0);
     const proof = await getEventProof(BLOCK, e!.id, db);
     expect('pqSig' in (proof as object)).toBe(false);

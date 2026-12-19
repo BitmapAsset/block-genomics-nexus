@@ -150,9 +150,9 @@ describe('malformed pqSig fails closed, before or without a cutover', () => {
     ['non-canonical base64', { alg: 'ML-DSA-65', kid: PQ.kid, sig: ' ' }],
   ];
   it.each(cases)('%s', (_name, bad) => {
-    const p = proofOf(event()) as EventProof & { pqSig: unknown };
-    p.pqSig = bad;
-    const r = verifyEventProof(p as EventProof, keysDoc());
+    const p = proofOf(event());
+    (p as unknown as Record<string, unknown>).pqSig = bad;
+    const r = verifyEventProof(p, keysDoc());
     expect(r.ok).toBe(false);
     expect(r.checks).toMatchObject({ attestation: true, pqSig: false });
   });
@@ -266,6 +266,17 @@ describe('key lookup and rotation', () => {
     const fresh = proofOf(event({ ts: '2027-02-01T00:00:00.000Z' }), { pq: PQ });
     expect(verifyEventProof(old, doc).ok).toBe(true);
     expect(verifyEventProof(fresh, doc).ok).toBe(true);
+  });
+
+  it('the classical lookup never uses an ML-DSA-65 entry: a 1,952-byte key under the attestation kid is refused', () => {
+    // Worst case for the kept Ed25519 lookup (it finds by kid and ignores alg): an entry that carries the
+    // attestation's own kid but the ML-DSA-65 public key. The Ed25519 path needs 32 bytes whose id is the kid.
+    const forged: PublishedKey[] = [{ kid: ED.kid, alg: 'ML-DSA-65', publicKey: encodeBase64(PQ.publicKey), use: 'x' }];
+    const p = proofOf(event(), { pq: null });
+    expect(verifyEventProof(p, forged)).toMatchObject({ ok: false, checks: { signature: false, attestation: false } });
+    // And an ML-DSA-65 entry under its own bg-pq- id can never be named by an Ed25519 attestation.
+    p.attestation = { kid: PQ.kid, signature: p.attestation!.signature };
+    expect(verifyEventProof(p, keysDoc()).checks).toMatchObject({ attestation: false });
   });
 
   it('pqSig is checked only under an entry labelled ML-DSA-65, and a 32-byte key never passes as one', () => {
