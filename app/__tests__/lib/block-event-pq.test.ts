@@ -268,11 +268,16 @@ describe('key lookup and rotation', () => {
     expect(verifyEventProof(fresh, doc).ok).toBe(true);
   });
 
-  it('an Ed25519 key relabelled ML-DSA-65 (or the reverse) never verifies', () => {
+  it('pqSig is checked only under an entry labelled ML-DSA-65, and a 32-byte key never passes as one', () => {
     const doc = keysDoc();
-    const relabel = (alg: PublishedKey['alg']) => doc.keys.map((k) => ({ ...k, alg }));
-    expect(verifyEventProof(proofOf(event()), relabel('ed25519')).ok).toBe(false);
-    expect(verifyEventProof(proofOf(event()), relabel('ML-DSA-65')).ok).toBe(false);
+    // The ML-DSA-65 key relabelled ed25519: no ML-DSA-65 entry left, pqSig fails.
+    const pqAsEd = doc.keys.map((k): PublishedKey => (k.kid === PQ.kid ? { ...k, alg: 'ed25519' } : k));
+    expect(verifyEventProof(proofOf(event()), pqAsEd)).toMatchObject({ ok: false, checks: { pqSig: false } });
+    // The Ed25519 key relabelled ML-DSA-65 and named by pqSig: the 32-byte key is refused.
+    const edAsPq = doc.keys.map((k): PublishedKey => (k.kid === ED.kid ? { ...k, alg: 'ML-DSA-65' } : k));
+    const p = proofOf(event());
+    p.pqSig = { ...p.pqSig!, kid: ED.kid };
+    expect(verifyEventProof(p, edAsPq)).toMatchObject({ ok: false, checks: { pqSig: false } });
   });
 });
 
