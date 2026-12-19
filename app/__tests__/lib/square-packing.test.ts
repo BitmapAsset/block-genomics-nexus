@@ -6,7 +6,7 @@
  * packer is bitmap-layout-conformance.test.ts.
  */
 
-import { legacyVbytesSquareSize, packFrame, packSizes, packSquares, packSquaresToWorldSpace } from '@/lib/square-packing';
+import { legacyVbytesSquareSize, packFrame, packSizes, packSquares } from '@/lib/square-packing';
 import { MOCK_TRANSACTIONS } from '../fixtures';
 
 /** The fixture's transactions as square sides (sizes 1, 2, 3, 5, 1). */
@@ -100,54 +100,6 @@ describe('square-packing', () => {
       expect(packFrame({ contentWidth: 47, gridHeight: 50 })).toEqual({ extent: 50, offsetX: 1.5, offsetY: 0 });
       expect(packFrame({ contentWidth: 10, gridHeight: 8 })).toEqual({ extent: 10, offsetX: 0, offsetY: 1 });
       expect(packFrame({ contentWidth: 0, gridHeight: 0 })).toEqual({ extent: 1, offsetX: 0.5, offsetY: 0.5 });
-    });
-  });
-
-  describe('packSquaresToWorldSpace()', () => {
-    it('returns world-space coordinates', () => {
-      const result = packSquaresToWorldSpace(ITEMS, 100, 0.1);
-      expect(result.length).toBe(ITEMS.length);
-      for (const sq of result) {
-        expect(sq.width).toBeGreaterThan(0);
-        expect(sq.depth).toBeGreaterThan(0);
-      }
-    });
-
-    it('a single square fills the block, centred on the origin', () => {
-      expect(packSquaresToWorldSpace([{ index: 0, size: 5 }], 100, 0)).toEqual([
-        { index: 0, x: 0, z: 0, width: 100, depth: 100 },
-      ]);
-    });
-
-    it('keeps every parcel square and inside the block', () => {
-      const sizes = Array.from({ length: 300 }, (_, i) => (i * 7) % 5 + 1);
-      const result = packSquaresToWorldSpace(sizes.map((size, index) => ({ index, size })), 20, 0);
-      for (const sq of result) {
-        expect(sq.width).toBeCloseTo(sq.depth, 9);
-        expect(sq.x - sq.width / 2).toBeGreaterThanOrEqual(-10 - 1e-9);
-        expect(sq.x + sq.width / 2).toBeLessThanOrEqual(10 + 1e-9);
-        expect(sq.z - sq.depth / 2).toBeGreaterThanOrEqual(-10 - 1e-9);
-        expect(sq.z + sq.depth / 2).toBeLessThanOrEqual(10 + 1e-9);
-      }
-    });
-
-    it('gap reduces square dimensions', () => {
-      const noGap = packSquaresToWorldSpace(ITEMS, 100, 0);
-      const withGap = packSquaresToWorldSpace(ITEMS, 100, 1);
-      for (let i = 0; i < noGap.length; i++) {
-        expect(withGap[i].width).toBeLessThanOrEqual(noGap[i].width);
-      }
-    });
-
-    it('returns empty for no items', () => {
-      expect(packSquaresToWorldSpace([], 100, 0.1)).toEqual([]);
-    });
-
-    it('minimum dimension is 0.001', () => {
-      for (const sq of packSquaresToWorldSpace(ITEMS, 100, 999)) {
-        expect(sq.width).toBeGreaterThanOrEqual(0.001);
-        expect(sq.depth).toBeGreaterThanOrEqual(0.001);
-      }
     });
   });
 });
