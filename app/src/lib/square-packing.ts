@@ -188,28 +188,3 @@ export function packFrame(result: Pick<PackResult, 'gridHeight' | 'contentWidth'
   const extent = Math.max(result.contentWidth, result.gridHeight, 1);
   return { extent, offsetX: (extent - result.contentWidth) / 2, offsetY: (extent - result.gridHeight) / 2 };
 }
-
-/**
- * Pack squares and convert to 3D world-space coordinates centred on the origin.
- * `blockSize` is the district edge; the packing is fitted by `packFrame`, so a
- * square of side s is s × blockSize / extent on a side and every parcel lies
- * inside the district.
- */
-export function packSquaresToWorldSpace(
-  items: readonly SquarePackInput[],
-  blockSize: number,
-  gap: number,
-): { index: number; x: number; z: number; width: number; depth: number }[] {
-  const packed = packSquares(items);
-  const { extent, offsetX, offsetY } = packFrame(packed);
-  const cellSize = blockSize / extent;
-  const halfBlock = blockSize / 2;
-
-  return packed.squares.map(sq => ({
-    index: sq.index,
-    x: (sq.x + offsetX) * cellSize - halfBlock + sq.size * cellSize / 2,
-    z: (sq.y + offsetY) * cellSize - halfBlock + sq.size * cellSize / 2,
-    width: Math.max(0.001, sq.size * cellSize - gap),
-    depth: Math.max(0.001, sq.size * cellSize - gap),
-  }));
-}

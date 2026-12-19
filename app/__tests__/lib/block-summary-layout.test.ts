@@ -14,16 +14,16 @@
  * `generateParcels` lives in ParcelView, which pulls in three.js and cannot be
  * imported here (see parcel-view-no-invented-data.test.ts). Its layout input is
  * `{ index: p.txIndex, weight: squareSizes[i] }` with squareSizes =
- * txSatsToSizes(outSats) → mondrianLayout → packSquaresToWorldSpace(items,
- * BLOCK_SIZE = 20, TREEMAP_GAP = 0.15); the source guard at the bottom keeps
- * that wiring from drifting.
+ * txSatsToSizes(outSats) → mondrianLayout → packSquares → worldRects(layout,
+ * BLOCK_SIZE = 20), the thumbnail's rectangle rule; the source guard at the
+ * bottom keeps that wiring from drifting.
  */
 
 import fs from 'fs';
 import path from 'path';
 import { summaryToRealBlock, type BlockSummaryPayload } from '@/lib/blockchainApi';
-import { packSquaresToWorldSpace } from '@/lib/square-packing';
-import { layoutBlock, txSatsToSizes } from '@/lib/bitmap-layout';
+import { packSquares } from '@/lib/square-packing';
+import { layoutBlock, txSatsToSizes, worldRects } from '@/lib/bitmap-layout';
 import { MondrianLayout } from '@/lib/vendor/ordpool/mondrian-layout';
 
 const FIXTURE = JSON.parse(
@@ -31,16 +31,12 @@ const FIXTURE = JSON.parse(
 ) as BlockSummaryPayload;
 
 const BLOCK_SIZE = 20;
-const TREEMAP_GAP = 0.15;
 
 /** What generateParcels hands mondrianLayout for a RealBlockData with every output total. */
 function viewerLayout(block: ReturnType<typeof summaryToRealBlock>) {
   const sizes = txSatsToSizes(block.txs.map((tx) => tx.outSats as number));
-  return packSquaresToWorldSpace(
-    block.txs.map((tx, i) => ({ index: tx.txIndex, size: sizes[i] })),
-    BLOCK_SIZE,
-    TREEMAP_GAP,
-  );
+  const packed = packSquares(block.txs.map((tx, i) => ({ index: tx.txIndex, size: sizes[i] })));
+  return worldRects({ squares: packed.squares, width: packed.contentWidth, height: packed.gridHeight }, BLOCK_SIZE);
 }
 
 describe('summaryToRealBlock (block 612,888)', () => {
@@ -86,15 +82,17 @@ describe('the viewer layout from the summary is the canonical layout', () => {
     expect(layout.squares.map((q) => [q.x, q.y, q.size])).toEqual(
       oracle.slots.map((s) => [s.position.x, s.position.y, s.size]),
     );
-    // World space is the same packing, fitted: every rect centre follows its square.
+    // World space is the same packing, drawn by the thumbnail's rule: grid =
+    // 20 / (extent − ½), a square spans (x .. x + s − ½) cells from the drawn
+    // width's centring offset, top-aligned.
     const world = viewerLayout(block);
     const extent = Math.max(layout.width, layout.height);
-    const cell = BLOCK_SIZE / extent;
-    const offX = (extent - layout.width) / 2;
+    const grid = BLOCK_SIZE / (extent - 0.5);
+    const offX = (BLOCK_SIZE - (layout.width - 0.5) * grid) / 2;
     world.forEach((r, i) => {
       const q = layout.squares[i];
-      expect(r.x).toBeCloseTo((q.x + offX + q.size / 2) * cell - BLOCK_SIZE / 2, 9);
-      expect(r.z).toBeCloseTo((q.y + q.size / 2) * cell - BLOCK_SIZE / 2, 9);
+      expect(r.x).toBeCloseTo(offX + (q.x + (q.size - 0.5) / 2) * grid - BLOCK_SIZE / 2, 9);
+      expect(r.z).toBeCloseTo((q.y + (q.size - 0.5) / 2) * grid - BLOCK_SIZE / 2, 9);
     });
   });
 
@@ -103,9 +101,9 @@ describe('the viewer layout from the summary is the canonical layout', () => {
     const layout = layoutBlock(FIXTURE.value as number[]);
     expect(layout.squares[0]).toEqual({ index: 0, x: 0, y: 0, size: 5 });
     const cb = world[0];
-    expect(cb.width).toBeCloseTo((5 * BLOCK_SIZE) / 50 - TREEMAP_GAP, 9);
+    expect(cb.width).toBeCloseTo((4.5 * BLOCK_SIZE) / 49.5, 9);
     expect(cb.x - cb.width / 2).toBeLessThan(-BLOCK_SIZE / 2 + 1);
-    expect(cb.z - cb.depth / 2).toBeLessThan(-BLOCK_SIZE / 2 + 0.1);
+    expect(cb.z - cb.depth / 2).toBeCloseTo(-BLOCK_SIZE / 2, 9);
   });
 
   it('is identical across two conversions and two layouts of the same data', () => {
@@ -126,9 +124,10 @@ describe('ParcelView wiring (source guard)', () => {
     expect(SRC).toContain('? txSatsToSizes(allSats)');
     expect(SRC).toContain('rawParcels.map((p, i) => ({ index: p.txIndex, weight: squareSizes[i] }))');
     expect(SRC).toContain('items.map(it => ({ index: it.index, size: it.weight }))');
-    expect(SRC).toContain('mondrianLayout(treemapItems, BLOCK_SIZE, TREEMAP_GAP)');
+    expect(SRC).toContain('mondrianLayout(treemapItems, BLOCK_SIZE)');
+    expect(SRC).toContain('worldRects({ squares: packed.squares, width: packed.contentWidth, height: packed.gridHeight }, blockSize)');
     expect(SRC).toMatch(/const BLOCK_SIZE = 20;/);
-    expect(SRC).toMatch(/const TREEMAP_GAP = 0\.15;/);
+    expect(SRC).not.toMatch(/TREEMAP_GAP/);
   });
 
   it('never sizes a parcel by bytes', () => {

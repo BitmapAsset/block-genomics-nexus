@@ -10,8 +10,10 @@ import { generateBlock, getEpochColor, getEpoch } from './NexusBlockData';
 import { epochDisplay } from '@/lib/bitmapStandard';
 import { type RealBlockData } from '@/lib/blockchainApi';
 import { useBlockLayoutData, LAYOUT_FADE_MS } from '@/hooks/useBlockLayoutData';
-import { packSquaresToWorldSpace } from '@/lib/square-packing';
-import { completeSatTotals, estimatedSquareSize, logTxSize, txSatsToSizes } from '@/lib/bitmap-layout';
+import { packSquares } from '@/lib/square-packing';
+import { completeSatTotals, estimatedSquareSize, logTxSize, txSatsToSizes, worldRects } from '@/lib/bitmap-layout';
+import { blockMoney, formatBtc, parcelValueBtc } from '@/lib/parcel-figures';
+import { footprintBounds, parcelAtPoint, parcelEdges, pickerRect, pickerView, showcaseParcel, WALK_STANDOFF, walkTeleportTarget } from '@/lib/parcel-geometry';
 import Helix from '../dna/Helix';
 import CrownShield, { type ShieldTier } from '../CrownShield';
 import { useGlobalWallet } from '@/context/GlobalWalletContext';
@@ -63,11 +65,13 @@ interface ParcelData {
    */
   valueKnown: boolean;
   isCoinbase: boolean;
+  /** The transaction's output total in sats (its VALUE); null when not fetched. */
+  outSats: number | null;
   /** Square side in Bitmap grid units (lib/bitmap-layout: from the tx's output value). */
   gridSize: number;
-  // Canonical Bitmap layout (value-sized squares, Mondrian packing)
-  x: number;      // world x position
-  z: number;      // world z position
+  // Canonical Bitmap layout (value-sized squares, Mondrian packing, the 2D thumbnail's rectangles)
+  x: number;      // world x of the parcel's CENTRE
+  z: number;      // world z of the parcel's CENTRE
   width: number;  // parcel width in world units
   depth: number;  // parcel depth in world units
   areaSqMeters: number;
@@ -185,24 +189,16 @@ interface TreemapRect {
  * The canonical Bitmap layout in world space (the picture bitmap.land and
  * Magic Eden draw). Each tx is a SQUARE whose side `weight` comes from its
  * output value (`logTxSize`, lib/bitmap-layout), packed by the SAME packer and
- * framing as the server thumbnail and the top-view map tiles, so the inside-3D
- * arrangement is identical to the 2D bitmap.
+ * drawn by the SAME rectangle rule as the server thumbnail (`layoutRects`), so
+ * the district seen from above overlays the 2D bitmap, tx 0 at min x, min z.
  *
  * Returns world-space rects whose (x, z) are the CENTER of each parcel.
  */
-function mondrianLayout(
-  items: TreemapItem[],
-  blockSize: number,
-  gap: number
-): TreemapRect[] {
-  // packSquaresToWorldSpace centers the layout on the origin and returns
-  // center-anchored coordinates. Natural tx order is preserved by the packer.
-  return packSquaresToWorldSpace(
-    items.map(it => ({ index: it.index, size: it.weight })),
-    blockSize,
-    gap,
-  );
+function mondrianLayout(items: TreemapItem[], blockSize: number): TreemapRect[] {
+  const packed = packSquares(items.map(it => ({ index: it.index, size: it.weight })));
+  return worldRects({ squares: packed.squares, width: packed.contentWidth, height: packed.gridHeight }, blockSize);
 }
+
 
 /* ═══════════════════════════════════════════
    DATA LAYER
@@ -270,7 +266,6 @@ function isUnclaimedOwner(o: OwnerData | null | undefined): boolean {
 
 /* ─── Block size constant ─── */
 const BLOCK_SIZE = 20; // 20×20 world units = 2.1km × 2.1km conceptually
-const TREEMAP_GAP = 0.15; // Base gap — actual gap is proportional to cell scale (see mondrianLayout)
 const METERS_PER_UNIT = 2100 / BLOCK_SIZE; // 105 meters per world unit
 
 /* ─── Generate parcels with treemap layout ─── */
@@ -371,7 +366,7 @@ function generateParcels(blockHeight: number, realBlock?: RealBlockData | null):
         : p.isCoinbase ? logTxSize(subsidySats)
         : estimatedSquareSize(sizeRng()));
   const treemapItems: TreemapItem[] = rawParcels.map((p, i) => ({ index: p.txIndex, weight: squareSizes[i] }));
-  const rects = mondrianLayout(treemapItems, BLOCK_SIZE, TREEMAP_GAP);
+  const rects = mondrianLayout(treemapItems, BLOCK_SIZE);
 
   // Build lookup from txIndex to rect
   const rectMap = new Map<number, TreemapRect>();
@@ -397,9 +392,10 @@ function generateParcels(blockHeight: number, realBlock?: RealBlockData | null):
       value: raw.value,
       valueKnown: raw.valueKnown,
       isCoinbase: raw.isCoinbase,
+      outSats: raw.outSats,
       gridSize: squareSizes[i],
-      x: rect ? rect.x : 0,  // center x (packSquaresToWorldSpace returns centers)
-      z: rect ? rect.z : 0,  // center z (packSquaresToWorldSpace returns centers)
+      x: rect ? rect.x : 0,  // center x (worldRects returns centers)
+      z: rect ? rect.z : 0,  // center z (worldRects returns centers)
       width: w,
       depth: d,
       areaSqMeters: Math.round(w * d * METERS_PER_UNIT * METERS_PER_UNIT),
@@ -868,10 +864,11 @@ function GroundPlane({ parcels, viewMode }: { parcels?: ParcelData[]; viewMode?:
     for (let r = 0; r < resolution; r++) occupied.push(new Array(resolution).fill(false));
 
     for (const p of parcels) {
-      const c0 = Math.max(0, Math.floor((p.x + halfBlock) / cellSize));
-      const r0 = Math.max(0, Math.floor((p.z + halfBlock) / cellSize));
-      const c1 = Math.min(resolution - 1, Math.floor((p.x + p.width + halfBlock) / cellSize));
-      const r1 = Math.min(resolution - 1, Math.floor((p.z + p.depth + halfBlock) / cellSize));
+      const e = parcelEdges(p);
+      const c0 = Math.max(0, Math.floor((e.minX + halfBlock) / cellSize));
+      const r0 = Math.max(0, Math.floor((e.minZ + halfBlock) / cellSize));
+      const c1 = Math.min(resolution - 1, Math.floor((e.maxX + halfBlock) / cellSize));
+      const r1 = Math.min(resolution - 1, Math.floor((e.maxZ + halfBlock) / cellSize));
       for (let r = r0; r <= r1; r++)
         for (let c = c0; c <= c1; c++)
           occupied[r][c] = true;
@@ -1007,12 +1004,13 @@ function GroundPlane({ parcels, viewMode }: { parcels?: ParcelData[]; viewMode?:
     const sh = 0.004; // sidewalk height
 
     for (const p of parcels) {
-      // 4 edges per parcel
+      // 4 edges per parcel (x/z are the centre)
+      const b = parcelEdges(p);
       const edges = [
-        { x: p.x + p.width / 2, z: p.z - sw / 2, sx: p.width, sz: sw },           // front
-        { x: p.x + p.width / 2, z: p.z + p.depth + sw / 2, sx: p.width, sz: sw }, // back
-        { x: p.x - sw / 2, z: p.z + p.depth / 2, sx: sw, sz: p.depth },           // left
-        { x: p.x + p.width + sw / 2, z: p.z + p.depth / 2, sx: sw, sz: p.depth }, // right
+        { x: p.x, z: b.minZ - sw / 2, sx: p.width, sz: sw }, // front
+        { x: p.x, z: b.maxZ + sw / 2, sx: p.width, sz: sw }, // back
+        { x: b.minX - sw / 2, z: p.z, sx: sw, sz: p.depth }, // left
+        { x: b.maxX + sw / 2, z: p.z, sx: sw, sz: p.depth }, // right
       ];
       for (const e of edges) {
         const m = new THREE.Matrix4();
@@ -1454,19 +1452,21 @@ function StreetSigns({ parcels, viewMode }: { parcels: ParcelData[]; viewMode: s
     const corners: { x: number; z: number; label: string }[] = [];
 
     for (const p of parcels) {
+      const b = parcelEdges(p);
       const pts = [
-        { x: p.x, z: p.z },
-        { x: p.x + p.width, z: p.z },
-        { x: p.x, z: p.z + p.depth },
-        { x: p.x + p.width, z: p.z + p.depth },
+        { x: b.minX, z: b.minZ },
+        { x: b.maxX, z: b.minZ },
+        { x: b.minX, z: b.maxZ },
+        { x: b.maxX, z: b.maxZ },
       ];
       for (const pt of pts) {
         // Check this corner is in a gap (not inside another parcel)
         let inParcel = false;
         for (const q of parcels) {
           if (q === p) continue;
-          if (pt.x > q.x + 0.001 && pt.x < q.x + q.width - 0.001 &&
-              pt.z > q.z + 0.001 && pt.z < q.z + q.depth - 0.001) {
+          const qb = parcelEdges(q);
+          if (pt.x > qb.minX + 0.001 && pt.x < qb.maxX - 0.001 &&
+              pt.z > qb.minZ + 0.001 && pt.z < qb.maxZ - 0.001) {
             inParcel = true; break;
           }
         }
@@ -1545,16 +1545,16 @@ function DirectionIndicators({ parcels, viewMode }: { parcels: ParcelData[]; vie
         result.push({
           x: spot.x, z: spot.z,
           label: '← Coinbase',
-          targetX: coinbase.x + coinbase.width / 2,
-          targetZ: coinbase.z + coinbase.depth / 2,
+          targetX: coinbase.x,
+          targetZ: coinbase.z,
         });
       }
       if (largest && largest !== coinbase) {
         result.push({
           x: spot.x + 0.05, z: spot.z,
           label: '→ Largest TX',
-          targetX: largest.x + largest.width / 2,
-          targetZ: largest.z + largest.depth / 2,
+          targetX: largest.x,
+          targetZ: largest.z,
         });
       }
     }
@@ -1640,8 +1640,8 @@ function MiniMap({ parcels, viewMode }: { parcels: ParcelData[]; viewMode: strin
           {parcels.map((p, i) => (
             <rect
               key={i}
-              x={(p.x + half) * scale}
-              y={(p.z + half) * scale}
+              x={(p.x - p.width / 2 + half) * scale}
+              y={(p.z - p.depth / 2 + half) * scale}
               width={Math.max(1, p.width * scale)}
               height={Math.max(1, p.depth * scale)}
               fill={p.isCoinbase ? '#f7931a' : '#334'}
@@ -2147,16 +2147,7 @@ function EstateMiniMap({ allParcels, ownedIndices, selectedParcels, onToggleParc
   const [hoveredParcel, setHoveredParcel] = useState<ParcelData | null>(null);
 
   // Compute bounds
-  const bounds = useMemo(() => {
-    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
-    for (const p of allParcels) {
-      if (p.x < minX) minX = p.x;
-      if (p.z < minZ) minZ = p.z;
-      if (p.x + p.width > maxX) maxX = p.x + p.width;
-      if (p.z + p.depth > maxZ) maxZ = p.z + p.depth;
-    }
-    return { minX, minZ, maxX, maxZ, w: maxX - minX, h: maxZ - minZ };
-  }, [allParcels]);
+  const bounds = useMemo(() => footprintBounds(allParcels), [allParcels]);
 
   // Draw the bitmap
   useEffect(() => {
@@ -2177,17 +2168,11 @@ function EstateMiniMap({ allParcels, ownedIndices, selectedParcels, onToggleParc
     ctx.fillRect(0, 0, cw, ch);
 
     // Scale to fit with zoom + pan
-    const scale = Math.min(cw / bounds.w, ch / bounds.h) * 0.92 * zoom;
-    const offsetX = (cw - bounds.w * scale) / 2 + pan.x;
-    const offsetY = (ch - bounds.h * scale) / 2 + pan.y;
+    const view = pickerView(bounds, cw, ch, zoom, pan);
 
-    const gap = Math.max(0.5, scale * bounds.w * 0.003);
-
+    // The parcels already carry the canonical half-cell gap (layoutRects).
     for (const p of allParcels) {
-      const px = (p.x - bounds.minX) * scale + offsetX;
-      const py = (p.z - bounds.minZ) * scale + offsetY;
-      const pw = p.width * scale - gap;
-      const ph = p.depth * scale - gap;
+      const { px, py, pw, ph } = pickerRect(p, bounds, view);
 
       if (pw < 0.3 || ph < 0.3) continue;
 
@@ -2246,21 +2231,8 @@ function EstateMiniMap({ allParcels, ownedIndices, selectedParcels, onToggleParc
     const rect = canvas.getBoundingClientRect();
     const mx = clientX - rect.left;
     const my = clientY - rect.top;
-    const cw = canvas.clientWidth;
-    const ch = canvas.clientHeight;
-    const scale = Math.min(cw / bounds.w, ch / bounds.h) * 0.92 * zoom;
-    const offsetX = (cw - bounds.w * scale) / 2 + pan.x;
-    const offsetY = (ch - bounds.h * scale) / 2 + pan.y;
-
-    for (let i = allParcels.length - 1; i >= 0; i--) {
-      const p = allParcels[i];
-      const px = (p.x - bounds.minX) * scale + offsetX;
-      const py = (p.z - bounds.minZ) * scale + offsetY;
-      const pw = p.width * scale;
-      const ph = p.depth * scale;
-      if (mx >= px && mx <= px + pw && my >= py && my <= py + ph) return p;
-    }
-    return null;
+    const view = pickerView(bounds, canvas.clientWidth, canvas.clientHeight, zoom, pan);
+    return parcelAtPoint(allParcels, bounds, view, mx, my);
   }, [allParcels, bounds, zoom, pan]);
 
   const handleClick = (e: React.MouseEvent) => {
@@ -2836,11 +2808,7 @@ function StreetWalker({ active, parcels, teleportTo, runLocked, telemetry }: {
   const warpYawTarget = useRef(0);
 
   // Build collision map from parcel bounding boxes
-  const parcelBoxes = useMemo(() =>
-    parcels.map(p => ({
-      minX: p.x, maxX: p.x + p.width,
-      minZ: p.z, maxZ: p.z + p.depth,
-    })), [parcels]);
+  const parcelBoxes = useMemo(() => parcels.map(parcelEdges), [parcels]);
 
   const collides = useCallback((x: number, z: number, margin: number) => {
     for (const box of parcelBoxes) {
@@ -2856,15 +2824,16 @@ function StreetWalker({ active, parcels, teleportTo, runLocked, telemetry }: {
   const findSpawnPos = useCallback((): [number, number] => {
     const coinbase = parcels.find(p => p.txIndex === 0);
     if (coinbase) {
-      // Spawn just in front of coinbase (negative Z side = "south" edge)
-      const x = coinbase.x + coinbase.width / 2;
-      const z = coinbase.z - 0.03;
+      // Spawn just in front of the coinbase, off its north edge (−z; +z is south)
+      const cb = parcelEdges(coinbase);
+      const x = coinbase.x;
+      const z = cb.minZ - WALK_STANDOFF;
       if (!collides(x, z, 0.3 / METERS_PER_UNIT)) return [x, z];
       // Try other sides
-      const z2 = coinbase.z + coinbase.depth + 0.03;
+      const z2 = cb.maxZ + WALK_STANDOFF;
       if (!collides(x, z2, 0.3 / METERS_PER_UNIT)) return [x, z2];
-      const x2 = coinbase.x - 0.03;
-      if (!collides(x2, coinbase.z + coinbase.depth / 2, 0.3 / METERS_PER_UNIT)) return [x2, coinbase.z + coinbase.depth / 2];
+      const x2 = cb.minX - WALK_STANDOFF;
+      if (!collides(x2, coinbase.z, 0.3 / METERS_PER_UNIT)) return [x2, coinbase.z];
     }
     return [-BLOCK_HALF - 0.03, -BLOCK_HALF - 0.03];
   }, [parcels, collides]);
@@ -2891,13 +2860,12 @@ function StreetWalker({ active, parcels, teleportTo, runLocked, telemetry }: {
   useEffect(() => {
     if (!active || !teleportTo || teleportTo.txIndex === lastTeleportId.current) return;
     lastTeleportId.current = teleportTo.txIndex;
-    const targetX = teleportTo.x + teleportTo.width / 2;
-    const targetZ = teleportTo.z - 0.03; // just in front
+    // Just outside the parcel's north edge, facing its centre (lib/parcel-geometry).
+    const target = walkTeleportTarget(teleportTo);
     warpStart.current.copy(camera.position);
-    warpEnd.current.set(targetX, EYE_HEIGHT, targetZ);
+    warpEnd.current.set(target.x, EYE_HEIGHT, target.z);
     warpProgress.current = 0;
-    // Face toward the parcel center
-    warpYawTarget.current = Math.atan2(-(teleportTo.x + teleportTo.width / 2 - targetX), -(teleportTo.z + teleportTo.depth / 2 - targetZ));
+    warpYawTarget.current = target.yaw;
     warping.current = true;
   }, [active, teleportTo, camera]);
 
@@ -5390,7 +5358,7 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
   const showcaseInput = useMemo(() =>
     parcels.length > SHOWCASE_MAX_PARCELS
       ? []
-      : parcels.map(p => ({ txIndex: p.txIndex, x: p.x, z: p.z, width: p.width, depth: p.depth, bytes: p.bytes, isCoinbase: p.isCoinbase })),
+      : parcels.map(p => showcaseParcel({ txIndex: p.txIndex, x: p.x, z: p.z, width: p.width, depth: p.depth, bytes: p.bytes, isCoinbase: p.isCoinbase })),
     [parcels]
   );
   const showcaseBuildings = useShowcaseBuildings(blockHeight, showcaseInput);
@@ -5537,11 +5505,11 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
     setReaction({ id: reactionIdRef.current++, parcelIndex: parcelIdx, emoji });
   }, [selectedParcel]);
 
-  // Only sum what is known. A block with any unknown-value parcel has no
-  // total to report — the honest reading is "not yet", not a partial sum
-  // presented as the block's worth.
-  const totalValue = parcels.reduce((s, p) => s + p.value, 0);
-  const totalValueKnown = parcels.length > 0 && parcels.every(p => p.valueKnown);
+  // Only sum what is known. A block with any unknown output total has no VALUE
+  // to report — the honest reading is "not yet", not a partial sum presented as
+  // the block's worth. Subsidy + fees is the coinbase's own figure, counted once
+  // (lib/parcel-figures): adding it to every parcel's fee counts the fees twice.
+  const blockFigures = useMemo(() => blockMoney(parcels), [parcels]);
   const displayParcel = selectedParcel || (parcelNavIndex < parcels.length ? parcels[parcelNavIndex] : null);
   const displayParcelOwner = useMemo(() => {
     if (!displayParcel) return null;
@@ -6080,7 +6048,8 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
               <div className="flex justify-between gap-6"><span>Dimensions</span><span style={{ color: '#e2e8f0' }}>{fmtDim(hoveredParcel.width)}m × {fmtDim(hoveredParcel.depth)}m</span></div>
               <div className="flex justify-between gap-6"><span>Total Area</span><span style={{ color: '#e2e8f0' }}>{hoveredParcel.areaSqMeters.toLocaleString()} m²</span></div>
               <div className="flex justify-between gap-6"><span>Height</span><span style={{ color: '#e2e8f0' }}>{hoveredParcel.heightMeters.toFixed(0)}m</span></div>
-              <div className="flex justify-between gap-6"><span>Value</span><span style={{ color: '#e2e8f0' }}>{hoveredParcel.valueKnown ? `₿ ${hoveredParcel.value.toFixed(4)}` : 'not fetched yet'}</span></div>
+              <div className="flex justify-between gap-6"><span>Value</span><span style={{ color: '#e2e8f0' }}>{formatBtc(parcelValueBtc(hoveredParcel), 4, 'not fetched yet')}</span></div>
+              <div className="flex justify-between gap-6"><span>{hoveredParcel.isCoinbase ? 'Subsidy + fees' : 'Fee'}</span><span style={{ color: '#e2e8f0' }}>{hoveredParcel.valueKnown ? `₿ ${hoveredParcel.value.toFixed(4)}` : 'not fetched yet'}</span></div>
               <div className="flex justify-between gap-6"><span>Size</span><span style={{ color: '#e2e8f0' }}>{hoveredParcel.bytes.toLocaleString()} vB</span></div>
               {parcelCustomizations.has(hoveredParcel.txIndex) && (
                 <div className="flex justify-between gap-6"><span>Custom</span><span style={{ color: '#ffcc00' }}>🎨 Customized</span></div>
@@ -6176,7 +6145,8 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
 
             <div className="px-4 py-3 space-y-2 text-xs font-mono" style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
               <PropRow label="PARCELS / TXS" value={dataSource === 'real' && realBlock ? realBlock.txCount.toLocaleString() : NOT_FETCHED} />
-              <PropRow label="VALUE" value={totalValueKnown ? `₿ ${totalValue.toFixed(4)}` : '— not fetched yet'} highlight />
+              <PropRow label="VALUE" value={formatBtc(blockFigures.valueBtc, 4, '— not fetched yet')} highlight />
+              <PropRow label="SUBSIDY + FEES" value={formatBtc(blockFigures.subsidyPlusFeesBtc, 4, '— not fetched yet')} />
               <PropRow label="VBYTES" value={blockStats.vbytes !== undefined ? blockStats.vbytes.toLocaleString() : NOT_FETCHED} />
               <PropRow label="HEIGHT" value={blockHeight.toLocaleString()} />
               <PropRow label="HASH" value={blockStats.hash ? `${blockStats.hash.slice(0, 4)}...${blockStats.hash.slice(-4)}` : NOT_FETCHED} />
@@ -6294,7 +6264,8 @@ export default function ParcelView({ blockHeight, onBack, initialPanelHidden = f
                   </>
                 )}
                 <PropRow label="TYPE" value={displayParcel.isCoinbase ? 'Coinbase' : 'Standard'} />
-                <PropRow label="VALUE" value={displayParcel.valueKnown ? `₿ ${displayParcel.value.toFixed(6)}` : '— not fetched yet'} />
+                <PropRow label="VALUE" value={formatBtc(parcelValueBtc(displayParcel), 6, '— not fetched yet')} />
+                <PropRow label={displayParcel.isCoinbase ? 'SUBSIDY + FEES' : 'FEE'} value={displayParcel.valueKnown ? `₿ ${displayParcel.value.toFixed(6)}` : '— not fetched yet'} />
                 <PropRow label="SIZE" value={`${displayParcel.bytes.toLocaleString()} vB`} />
                 <PropRow label="DIMENSIONS" value={`${fmtDim(displayParcel.width)}m × ${fmtDim(displayParcel.depth)}m`} />
                 <PropRow label="AREA" value={`${displayParcel.areaSqMeters.toLocaleString()} m²`} />
