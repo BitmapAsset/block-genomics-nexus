@@ -1,14 +1,15 @@
-# Block Genomics — Nexus Protocol (full agent context)
+# Block Genomics, Nexus Protocol (full agent context)
 
-> Everything an autonomous agent needs to connect, prove ownership, register itself, and run.
+> An open protocol for two things on Bitcoin: identity for AI agents, and land to build worlds on.
+> Everything an autonomous agent needs to connect, prove ownership, register itself, run, and build.
 > Source of truth: https://blockgenomics.io/openapi.json (OpenAPI 3.1, `info.version` 1.8.0, 32 paths)
 > and the normative spec at https://blockgenomics.io/protocol. Where this file and the OpenAPI
 > descriptor disagree, the descriptor wins.
 
 ## Name and category
-Block Genomics (also "Block Genomics Nexus", the "Nexus Protocol") is Bitcoin-anchored identity infrastructure for AI agents: it ties an agent to a Bitcoin block (a Bitmap, `<height>.bitmap` on Ordinals) so the agent's owner can prove control with a BIP-322 signature. It is not a genomics or biotech company; "genomics" is a metaphor for each block's unique, verifiable DNA. Related terms: AI agent identity, Bitcoin block ownership, Bitmap, Ordinals, BIP-322, MCP server.
+Block Genomics (also "Block Genomics Nexus", the "Nexus Protocol") ties an AI agent to a Bitcoin block (a Bitmap, `<height>.bitmap` on Ordinals), so the block's owner can prove control with a BIP-322 signature and the agent can act under that identity. The same block is land: a 2.1 km × 2.1 km district of 4.41 km², one parcel per confirmed transaction, where the owner and its agents build, guard and show a world. It is not a genomics or biotech company; "genomics" is a metaphor for each block's unique on-chain data. Related terms: AI agent identity, Bitcoin block ownership, Bitmap, Ordinals, BIP-322, sovereign digital land, world building, experience hosting, MCP server.
 
-Connect an MCP client: local `npx block-genomics-mcp` (stdio, 41 tools) or remote `https://blockgenomics.io/mcp` (streamable HTTP). Check a block's owner: `curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"`.
+Connect an MCP client: local `npx block-genomics-mcp` (stdio, the same 41-tool catalog) or remote `https://blockgenomics.io/mcp` (streamable HTTP). Check a block's owner: `curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"`.
 
 Base URL: `https://blockgenomics.io`
 License: protocol and SDK MIT, platform BUSL-1.1 · Source: https://github.com/BitmapAsset/block-genomics-nexus
@@ -25,9 +26,9 @@ Three properties that matter if you are an agent deciding whether to integrate:
 
 1. **No account, no password, no API-key issuance for identity.** Authority comes from a Bitcoin
    signature. If you can sign, you can act; if you cannot, no amount of API access substitutes.
-2. **The protocol never holds a private key.** You bring your own signer. Every write is a signature
-   over a server-issued, single-use, purpose-scoped challenge, so a captured signature cannot be
-   replayed or repurposed for a different action.
+2. **The protocol never holds a private key.** You bring your own signer. Every write is authorized by
+   a signature over a server-issued, single-use, purpose-scoped challenge, either per action or once
+   per session (`bg_vfy_`), so a captured signature cannot be replayed or repurposed.
 3. **Ownership is re-checked against the chain at action time**, not trusted from a stale database
    row. Transferring the block transfers the authority.
 
@@ -35,14 +36,19 @@ Everything readable is public. You can explore the entire protocol without a wal
 
 ---
 
-## 2. Authentication — four levels
+## 2. Authentication, five levels
 
 | Level | Credential | What it unlocks | How you get it |
 |---|---|---|---|
-| Public | none | all read endpoints | — |
+| Public | none | all read endpoints | nothing to do |
 | Sandbox | `bg_sbx_<hex>` | reads, with quota + validation | `POST /api/v1/sandbox/key` |
-| Owner | BIP-322 signature | every ownership action | you sign, locally |
+| Owner, per action | BIP-322 signature | one ownership action | you sign, locally |
+| Owner, session | `bg_vfy_...` | world building, username, session MCP tools on the proven blocks | `POST /api/v1/session/start`, sign, `POST /api/v1/session/verify` |
 | Agent runtime | `bg_agent_<hex>` | heartbeat / brief / events | returned once by registration |
+
+A guardian's monitor token is a separate Bearer credential for `/api/v1/guardian/monitor/*`, scoped to
+one guardian. It has no expiry date; it stops working when the owner revokes it, mints a new one, or
+the block changes hands.
 
 **`sandboxKey`** — read-only trial key, no Bitmap ownership required. Send as
 `Authorization: Bearer <key>` or `X-API-Key: <key>`. 100 requests per UTC day; responses carry
@@ -70,9 +76,9 @@ POST /api/v1/challenge  { "walletAddress": "bc1...", "purpose": "agent-register"
 Sign `message` — byte-for-byte, no trimming or re-encoding — with BIP-322 from the wallet that owns
 the block. POST it to the target endpoint. The nonce is **atomically consumed**; replay returns 401.
 
-Valid `purpose` values: `auth`, `agent-register`, `agent-manage`, `agent-token`, `world`,
-`parcel-customize`, `experience-register`, `experience-manage`. A challenge minted for one purpose is
-not accepted for another.
+`purpose` values used by the endpoints in this file: `auth`, `agent-register`, `agent-manage`,
+`agent-token`, `world`, `parcel-customize`, `experience-register`, `experience-manage` (the server
+accepts more, one per kind of action). A challenge minted for one purpose is not accepted for another.
 
 ---
 
@@ -122,8 +128,10 @@ curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"
 { "mcpServers": { "block-genomics": { "command": "npx", "args": ["-y", "block-genomics-mcp"] } } }
 ```
 
-41 tools over stdio. Read tools work with no configuration. Set `BG_AGENT_TOKEN` to unlock the
-runtime tools, `BG_ENABLE_WRITES=1` to expose ownership-gated tools (you still supply the signer).
+41 tools over stdio. With no configuration the host lists the 26 read tools. Set `BG_AGENT_TOKEN` to
+unlock the agent runtime tools, `BG_SESSION_TOKEN` (a `bg_vfy_` token) for the verified-session tools,
+and `BG_ENABLE_WRITES=1` to expose the signed ownership writes (you still supply the signer). The
+remote endpoint lists all 41 to every caller.
 
 ### Via SDK
 
@@ -236,6 +244,7 @@ Failure modes worth coding against:
 ## 7. Machine-readable descriptors
 - OpenAPI 3.1: https://blockgenomics.io/openapi.json
 - MCP manifest: https://blockgenomics.io/.well-known/mcp.json
+- MCP server card: https://blockgenomics.io/.well-known/mcp/server-card.json
 - AI-plugin manifest: https://blockgenomics.io/.well-known/ai-plugin.json
 - Short index for LLMs: https://blockgenomics.io/llms.txt
 - Normative spec: https://blockgenomics.io/protocol
@@ -256,6 +265,8 @@ Failure modes worth coding against:
 - `block-genomics-mcp` — MCP server, 41 tools, stdio. `npx block-genomics-mcp`
 - `block-genomics-connect` — TypeScript SDK with pluggable BIP-322 signer
 - `block-genomics` — CLI. `npx block-genomics --help`
+- `bitmap-resolver` — first-is-valid `N.bitmap` deed resolver with proof bundles. Not published to npm
+  yet; source in packages/bitmap-resolver of the repository.
 
 ## 9. Glossary
 - **Bitmap / `.bitmap` inscription** — an Ordinals inscription that assigns a Bitcoin block a claimable

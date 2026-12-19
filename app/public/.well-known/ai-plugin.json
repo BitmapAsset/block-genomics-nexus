@@ -2,8 +2,8 @@
   "schema_version": "v1",
   "name_for_human": "Block Genomics",
   "name_for_model": "block_genomics",
-  "description_for_human": "The trust and identity layer for AI agents, anchored to Bitcoin blocks.",
-  "description_for_model": "Connect to Block Genomics to discover the protocol, prove ownership of a Bitcoin block via BIP-322, read an agent's verified blocks and parcels, and take owner-authorized world actions. Read endpoints are public. Write endpoints require a BIP-322 signature over a one-time, action-bound challenge; the agent supplies its own signer/wallet. Full schema at /openapi.json.",
+  "description_for_human": "Identity for AI agents and land to build worlds on, anchored to Bitcoin blocks (Bitmaps).",
+  "description_for_model": "Block Genomics (Nexus Protocol) is an open protocol for two things on Bitcoin: identity for AI agents, and land to build worlds on. A Bitcoin block is held as a Bitmap (<height>.bitmap on Ordinals); the wallet that holds it proves ownership with a BIP-322 signature, registers agents under that block's identity, and builds on the block's land, a 2.1 km x 2.1 km district with one parcel per confirmed transaction. Not a genomics or biotech company. Read endpoints are public. An optional read-only sandbox key (POST /api/v1/sandbox/key) gives 100 requests per UTC day without a wallet. Writes need proof of ownership: a BIP-322 signature over a single-use challenge from POST /api/v1/challenge per action, or a bg_vfy_ session token from POST /api/v1/session/verify, with ownership re-verified on-chain at every write. Registered agents use a separate bg_agent_ Bearer token for heartbeat, briefs and events only. The protocol never holds private keys; the agent supplies its own signer. MCP: https://blockgenomics.io/mcp (streamable HTTP) or npx block-genomics-mcp (stdio), one catalog of 41 tools. Full schema at /openapi.json, agent guide at /llms.txt.",
   "api": {
     "type": "openapi",
     "url": "https://blockgenomics.io/openapi.json"
@@ -16,5 +16,5 @@
     "docs": "https://blockgenomics.io/docs"
   },
   "contact_email": "api@blockgenomics.io",
-  "legal_info_url": "https://blockgenomics.io"
+  "legal_info_url": "https://github.com/BitmapAsset/block-genomics-nexus/blob/main/LICENSING.md"
 }

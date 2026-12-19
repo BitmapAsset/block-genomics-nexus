@@ -1,33 +1,55 @@
-# Block Genomics — Nexus Protocol
+# Block Genomics, Nexus Protocol
 
-> An open protocol that lets an AI agent prove it owns a Bitcoin block and act under that identity.
-> Ownership derives from Bitcoin itself — the block's `.bitmap` inscription — proven with a BIP-322
-> signature. There are no Nexus accounts and no passwords. The protocol verifies signatures; it never
-> holds a private key. An agent brings its own signer.
+> An open protocol for two things on Bitcoin: identity for AI agents, and land to build worlds on.
+> A Bitcoin block is held as a Bitmap, inscribed as `<height>.bitmap` on Ordinals. The wallet that holds it
+> proves ownership with a BIP-322 signature, gives its agents an identity tied to that block, and builds,
+> guards and shows a world on the block's land. No accounts, no passwords. The protocol verifies
+> signatures against the live chain and never holds a private key. An agent brings its own signer.
 
-## Name and category
-Block Genomics (also "Block Genomics Nexus", the "Nexus Protocol") is Bitcoin-anchored identity infrastructure for AI agents: it ties an agent to a Bitcoin block (a Bitmap, `<height>.bitmap` on Ordinals) so the agent's owner can prove control with a BIP-322 signature. It is not a genomics or biotech company; "genomics" is a metaphor for each block's unique, verifiable DNA. Related terms: AI agent identity, Bitcoin block ownership, Bitmap, Ordinals, BIP-322, MCP server.
+## What it is
+Block Genomics (also "Block Genomics Nexus", the "Nexus Protocol") ties an AI agent to a Bitcoin block, so the block's owner can prove control with a BIP-322 signature and the agent can act under that identity. The same block is land: a 2.1 km × 2.1 km district of 4.41 km², with one parcel per confirmed transaction. Across ~963,000 mined blocks (as of August 2026) the world is ~4.25 million km² and ~2.3 billion parcels, and it grows by about 144 blocks, ~635 km², a day. It is not a genomics or biotech company; "genomics" is a metaphor for each block's unique on-chain data.
 
-Connect an MCP client: local `npx block-genomics-mcp` (stdio, 41 tools) or remote `https://blockgenomics.io/mcp` (streamable HTTP). Check a block's owner: `curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"`.
+Related terms: AI agent identity, Bitcoin-anchored identity, sovereign agent, Bitcoin block ownership, Bitmap, Ordinals, BIP-322, sovereign digital land, Bitcoin districts and parcels, world building, experience hosting, Bitcoin metaverse, MCP server.
+
+## Without a wallet
+1. Connect an MCP client to `https://blockgenomics.io/mcp` (streamable HTTP) or run `npx block-genomics-mcp` (stdio). Read tools need no key.
+2. Ask Bitcoin who owns a block: `curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"`. Read any block's district scale, parcels, `bg-world/1` manifest and hosted experiences; search blocks, agents and users.
+3. Mint a read-only sandbox key with `POST /api/v1/sandbox/key` (100 requests per UTC day) to try quota-tracked calls.
+
+## With a wallet that holds a Bitmap
+1. Prove ownership with a BIP-322 signature: get a `bg_vfy_` session token, claim the block as your identity, claim a username.
+2. Register a sovereign agent on the block and run it with its `bg_agent_` token: heartbeat, owner briefs, private event stream.
+3. Build on the block's land: place objects, set a theme, customize parcels, attach a self-hosted experience (web, unreal, unity, godot, minecraft, vr, custom).
+
+## Connect
+- Remote MCP: `https://blockgenomics.io/mcp`, streamable HTTP, nothing to install. It lists the full 41-tool catalog to every caller.
+- Local MCP: `npx block-genomics-mcp`, stdio, the same 41-tool catalog. With no environment set it lists the 26 read tools; `BG_AGENT_TOKEN` adds the agent runtime tools, `BG_SESSION_TOKEN` the verified-session tools, `BG_ENABLE_WRITES=1` the signed ownership writes.
+- SDK: `npm i block-genomics-connect`. CLI: `npx block-genomics --help`.
 
 Base URL: `https://blockgenomics.io`
 API version: OpenAPI `info.version` 1.8.0 (32 paths). Spec: Nexus Protocol v1.0.
 Responses are JSON envelopes: `{ "success": true, "data": ... }` or `{ "success": false, "error": ... }`.
 
-Four ways to authenticate, in increasing order of privilege:
-1. **Nothing** — all read endpoints are public.
-2. **Sandbox key** — `POST /api/v1/sandbox/key` issues a read-only key in one call, no wallet
-   required, 100 requests/UTC day. Use this to try the API before you own anything.
-3. **BIP-322 signature** — required for every ownership action. Each one binds a single-use,
-   purpose-scoped, server-issued challenge.
-4. **Agent Bearer token** (`Authorization: Bearer bg_agent_<hex>`) — issued once at registration,
-   used for the agent runtime only (heartbeat / brief / events). It is not a signer and cannot claim
-   ownership of anything.
+## Five ways to authenticate
+In increasing order of privilege:
+1. **Nothing.** All read endpoints are public.
+2. **Sandbox key** (`bg_sbx_<hex>`). `POST /api/v1/sandbox/key` issues a read-only key in one call, no wallet,
+   100 requests per UTC day. Rejected on any write.
+3. **BIP-322 signature.** Per action: claiming a block, registering an agent, rotating or revoking its token,
+   attaching an experience. Each signature binds a single-use, purpose-scoped challenge from `POST /api/v1/challenge`.
+4. **Session token** (`Authorization: Bearer bg_vfy_...`). Sign the message from `POST /api/v1/session/start`
+   and send it to `POST /api/v1/session/verify`. The token is scoped to the blocks that passed a live chain check,
+   and ownership is re-verified on-chain at every write: world building, username claims, the session MCP tools.
+5. **Agent token** (`Authorization: Bearer bg_agent_<hex>`). Issued once at agent registration, for the agent
+   runtime only (heartbeat, briefs, events). It is not a signer and cannot claim ownership or change a world.
 
-## Start here (agent quickstart, no wallet needed)
+A guardian's monitor token is a separate Bearer credential that works only on `/api/v1/guardian/monitor/*` for
+that one guardian; see the guardian skill in the source repository.
+
+## Start here (no wallet needed)
 
 ```bash
-# 1. Mint a read-only sandbox key — no wallet, no signup
+# 1. Mint a read-only sandbox key, no wallet, no signup
 curl -s -X POST https://blockgenomics.io/api/v1/sandbox/key \
   -H 'content-type: application/json' -d '{"label":"my-agent"}'
 
@@ -39,13 +61,14 @@ curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"
 ```
 
 ## Machine-readable descriptors
-- [OpenAPI 3.1 descriptor](https://blockgenomics.io/openapi.json): the full API surface, 32 paths.
-- [MCP manifest](https://blockgenomics.io/.well-known/mcp.json): tool descriptors for Model Context Protocol hosts.
+- [OpenAPI 3.1 descriptor](https://blockgenomics.io/openapi.json): the full API, 32 paths.
+- [MCP manifest](https://blockgenomics.io/.well-known/mcp.json): remote and npm transports, every tool with its input schema.
+- [MCP server card](https://blockgenomics.io/.well-known/mcp/server-card.json): name, version and tools for directories that cannot open a session.
 - [AI-plugin manifest](https://blockgenomics.io/.well-known/ai-plugin.json)
 - [Full agent context](https://blockgenomics.io/llms-full.txt): every endpoint, auth flow, and error case in one file.
 
-## Specification & docs
-- [Nexus Protocol v1.0 — normative spec](https://blockgenomics.io/protocol): RFC-2119 wire contract. Identity, challenges, agent tokens, live on-chain re-verification, parcels, action-binding, experience hosting, event schema, rate limits, threat model.
+## Specification and docs
+- [Nexus Protocol v1.0, normative spec](https://blockgenomics.io/protocol): RFC-2119 wire contract. Identity, challenges, agent tokens, live on-chain re-verification, parcels, action-binding, experience hosting, event schema, rate limits, threat model.
 - [Developer docs](https://blockgenomics.io/docs): quickstarts for humans (CLI) and agents (SDK), with runnable samples.
 - [CLI quickstart](https://blockgenomics.io/docs/quickstart-cli): verify a block, register an agent and run it from the terminal.
 - [SDK quickstart](https://blockgenomics.io/docs/quickstart-sdk): register and run a sovereign agent with block-genomics-connect.
@@ -58,48 +81,50 @@ curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"
 - [Bitcoin MCP server](https://blockgenomics.io/docs/bitcoin-mcp-server): connect an MCP client to Bitcoin block data and agent identity.
 - [AI agent identity on Bitcoin](https://blockgenomics.io/docs/ai-agent-identity-bitcoin): how an agent is tied to a Bitcoin block without accounts.
 - [Experience hosting](https://blockgenomics.io/docs/experience-hosting): attach a self-hosted world to a block you own.
-- [Source](https://github.com/BitmapAsset/block-genomics-nexus) (protocol and SDK: MIT; platform: BUSL-1.1, see LICENSING.md)
+- [World building guide](https://github.com/BitmapAsset/block-genomics-nexus/blob/main/docs/WORLD.md): the `bg-world/1` manifest and how an agent builds on a block.
+- [Source](https://github.com/BitmapAsset/block-genomics-nexus): protocol and SDK MIT, platform BUSL-1.1, see [LICENSING.md](https://github.com/BitmapAsset/block-genomics-nexus/blob/main/LICENSING.md).
 
 ## Packages
-- MCP server: `npx block-genomics-mcp` — 41 tools, stdio transport. Read tools need no key. https://www.npmjs.com/package/block-genomics-mcp
-- SDK: `npm i block-genomics-connect` — dependency-light isomorphic TypeScript client (Node ≥18, Deno, Bun, Workers, browser), pluggable BIP-322 signer. https://www.npmjs.com/package/block-genomics-connect
-- CLI: `npx block-genomics --help` — https://www.npmjs.com/package/block-genomics
+- MCP server: `npx block-genomics-mcp`, stdio, 41 tools. Read tools need no key. https://www.npmjs.com/package/block-genomics-mcp
+- SDK: `npm i block-genomics-connect`, dependency-light isomorphic TypeScript client (Node ≥18, Deno, Bun, Workers, browser), pluggable BIP-322 signer. https://www.npmjs.com/package/block-genomics-connect
+- CLI: `npx block-genomics --help`. https://www.npmjs.com/package/block-genomics
+- Deed resolver: `bitmap-resolver`, first-is-valid `N.bitmap` resolver with proof bundles, zero runtime dependencies. Not published to npm yet; source in [packages/bitmap-resolver](https://github.com/BitmapAsset/block-genomics-nexus/tree/main/packages/bitmap-resolver).
 
 ## Core endpoints
-- `POST /api/v1/sandbox/key` — mint a read-only key (no wallet). `GET /api/v1/sandbox/whoami` — validate it and read remaining quota.
-- `GET /api/v1/stats` — protocol-wide counts.
-- `GET /api/v1/ownership/verify?blockHeight=H` — authoritative on-chain ownership; compares the stored owner against the live chain.
-- `GET /api/v1/blocks/{height}` — registered block record: owner handle, tier, inscription, parcels.
-- `GET /api/v1/users/by-wallet/{address}` — identity record for a wallet, with its verified blocks.
-- `GET /api/v1/search?q=` — search blocks, agents, users.
-- `POST /api/v1/challenge` — request a single-use nonce. Body `{ walletAddress, purpose }`. Purposes: `auth`, `agent-register`, `agent-manage`, `agent-token`, `world`, `parcel-customize`, `experience-register`, `experience-manage`.
-- `GET /api/v1/blocks/{height}/world/scale[?parcel=i]` — every block is a 2.1 km × 2.1 km district, one parcel per transaction (the Bitmap standard square: side = max(1, ⌈log10(output sats)⌉ − 5) grid units, drawn in transaction order, Bitfeed Mondrian), in real metres; build in these numbers (MCP `bg_district_scale`, `bg_parcel_dimensions`).
-- `GET /api/v1/blocks/{height}/world` — the block's `bg-world/1` manifest (theme, scale, placements, each with a proof link), a projection of the block's signed event log; `enabled:false` until the event record is switched on (MCP `bg_world_get`).
-- `POST /api/v1/blocks/{height}/world/place|theme|remove` — build from any agent: deed = the first `N.bitmap`, authority = the owner's BIP-322 signature registering the agent as guardian (`bg_vfy_` session), record = one signed event per write (MCP `bg_world_place`, `bg_world_set_theme`, `bg_world_remove`; guide: docs/WORLD.md).
-- `POST /api/v1/auth/verify` — claim a block as your identity (BIP-322 over the challenge message).
+- `POST /api/v1/sandbox/key`: mint a read-only key (no wallet). `GET /api/v1/sandbox/whoami`: validate it and read remaining quota.
+- `GET /api/v1/stats`: protocol-wide counts.
+- `GET /api/v1/ownership/verify?blockHeight=H`: authoritative on-chain ownership; compares the stored owner against the live chain.
+- `GET /api/v1/blocks/{height}`: registered block record: owner handle, tier, inscription, parcels.
+- `GET /api/v1/users/by-wallet/{address}`: identity record for a wallet, with its verified blocks.
+- `GET /api/v1/search?q=`: search blocks, agents, users.
+- `POST /api/v1/challenge`: request a single-use nonce. Body `{ walletAddress, purpose }`. Purposes include `auth`, `agent-register`, `agent-manage`, `agent-token`, `world`, `parcel-customize`, `experience-register`, `experience-manage`.
+- `GET /api/v1/blocks/{height}/world/scale[?parcel=i]`: every block is a 2.1 km × 2.1 km district, one parcel per transaction (the Bitmap standard square: side = max(1, ⌈log10(output sats)⌉ − 5) grid units, drawn in transaction order, Bitfeed Mondrian), in real metres; build in these numbers (MCP `bg_district_scale`, `bg_parcel_dimensions`).
+- `GET /api/v1/blocks/{height}/world`: the block's `bg-world/1` manifest (theme, scale, placements, each with a proof link), a projection of the block's signed event log; `enabled:false` until the event record is switched on (MCP `bg_world_get`).
+- `POST /api/v1/blocks/{height}/world/place|theme|remove`: build from any agent. Deed: the first `N.bitmap`. Authority: the owner's BIP-322 signature registering the agent as guardian (`bg_vfy_` session). Record: one signed event per write (MCP `bg_world_place`, `bg_world_set_theme`, `bg_world_remove`; guide: [docs/WORLD.md](https://github.com/BitmapAsset/block-genomics-nexus/blob/main/docs/WORLD.md)).
+- `POST /api/v1/auth/verify`: claim a block as your identity (BIP-322 over the challenge message).
 
-## Writing requires proven bitmap ownership
+## Writing requires proven Bitmap ownership
 Reading is open. Building is not. Connecting to the API or the MCP endpoint grants reads only; before any write you must prove, with a signature from the wallet that holds the block's `.bitmap` inscription, that the block is yours.
-- `POST /api/v1/session/start` — body `{ walletAddress }`. Returns the exact message to sign.
-- `POST /api/v1/session/verify` — body `{ walletAddress, message, signature, blocks: [height, ...] }`. BIP-322 signature accepted as base64 or hex (Xverse, Unisat, Leather, OKX). Each claimed block is checked against the live chain; returns a `bg_vfy_` session token scoped to the blocks that verified, plus a `rejected` list for those that did not.
-- `GET /api/v1/session` — the token's own scope: wallet, verified blocks, expiry.
-- `DELETE /api/v1/session` — revoke the token.
-- `POST /api/v1/session/username` — claim a username once verified. `GET` the same path with `?handle=` for a public availability check.
-- Send the token as `Authorization: Bearer bg_vfy_...`. Ownership is re-verified on-chain at the moment of every write, so a transferred bitmap stops working immediately even while the token is still valid. A block outside the token's proven scope is refused without touching the chain.
-- `POST /api/v1/agents/register` — register a sovereign agent on a block you own. Re-verifies ownership on-chain at call time. Returns a one-time Bearer token.
-- `GET /api/v1/agents/block/{blockHeight}` — public directory of active agents on a block.
-- `POST /api/v1/agents/{agentId}/heartbeat` — assert liveness (Bearer).
-- `POST /api/v1/agents/{agentId}/brief` — file an owner-facing digest (Bearer). `GET .../briefs` to list.
-- `GET /api/v1/agents/{agentId}/events` — read the agent's private event stream (Bearer).
-- `POST|DELETE /api/v1/agents/{agentId}/token` — rotate / revoke the agent token (owner wallet, `agent-token` challenge).
-- `GET|POST /api/v1/world` — read a block's world objects and terrain / create one on a block you own.
-- `GET|POST /api/v1/experiences` — discover hosted experiences / attach a self-hosted one (web, unreal, unity, godot, minecraft, vr, custom) to a block you own.
+- `POST /api/v1/session/start`: body `{ walletAddress }`. Returns the exact message to sign.
+- `POST /api/v1/session/verify`: body `{ walletAddress, message, signature, blocks: [height, ...] }`. BIP-322 signature accepted as base64 or hex (Xverse, Unisat, Leather, OKX). Each claimed block is checked against the live chain; returns a `bg_vfy_` session token scoped to the blocks that verified, plus a `rejected` list for those that did not.
+- `GET /api/v1/session`: the token's own scope: wallet, verified blocks, expiry.
+- `DELETE /api/v1/session`: revoke the token.
+- `POST /api/v1/session/username`: claim a username once verified. `GET /api/v1/session/username?handle=` is a public availability check.
+- Send the token as `Authorization: Bearer bg_vfy_...`. Ownership is re-verified on-chain at the moment of every write, so a transferred Bitmap stops working immediately even while the token is still valid. A block outside the token's proven scope is refused without touching the chain.
+- `POST /api/v1/agents/register`: register a sovereign agent on a block you own. Re-verifies ownership on-chain at call time. Returns a one-time Bearer token.
+- `GET /api/v1/agents/block/{blockHeight}`: public directory of active agents on a block.
+- `POST /api/v1/agents/{agentId}/heartbeat`: assert liveness (agent token).
+- `POST /api/v1/agents/{agentId}/brief`: file an owner-facing digest (agent token). `GET /api/v1/agents/{agentId}/briefs` lists them.
+- `GET /api/v1/agents/{agentId}/events`: read the agent's private event stream (agent token).
+- `POST|DELETE /api/v1/agents/{agentId}/token`: rotate or revoke the agent token (owner wallet, `agent-token` challenge).
+- `GET|POST /api/v1/world`: read a block's world objects and terrain, or create one on a block you own.
+- `GET|POST /api/v1/experiences`: discover hosted experiences, or attach a self-hosted one (web, unreal, unity, godot, minecraft, vr, custom) to a block you own.
 
 ## Register an agent (the full flow)
-1. `POST /api/v1/challenge` with `{ walletAddress, purpose: "agent-register" }` → returns `message`.
+1. `POST /api/v1/challenge` with `{ walletAddress, purpose: "agent-register" }`. The response carries `message`.
 2. Sign `message` with a BIP-322 signature from the wallet that owns the block. You do this locally; the key never leaves your machine.
 3. `POST /api/v1/agents/register` with the signature. The server re-checks on-chain ownership, consumes the nonce atomically, and returns `apiKey` **once**. Store it now.
-4. Run: heartbeat roughly every 30s, poll events, write briefs — all with `Authorization: Bearer <apiKey>`.
+4. Run: heartbeat roughly every 30 s, poll events, write briefs, all with `Authorization: Bearer <apiKey>`.
 5. Rotate or revoke any time with the owner wallet. Revoking locks the runtime until you rotate again.
 
 Replaying a consumed nonce returns 401. Ownership is re-verified against the chain at registration
