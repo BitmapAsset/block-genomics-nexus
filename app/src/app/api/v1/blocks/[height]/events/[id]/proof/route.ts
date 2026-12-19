@@ -7,6 +7,9 @@
  * event hash. `scripts/verify-event-proof.ts` checks it with no network, given
  * the keys from /.well-known/bg-event-keys.json.
  *
+ * `pqSig` (ML-DSA-65) is added when the event was signed with it at emission;
+ * it is read from storage, never made here. Events without one read as before.
+ *
  * Rows are append-only, so a proof never changes once it exists.
  */
 
