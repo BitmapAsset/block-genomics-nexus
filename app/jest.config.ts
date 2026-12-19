@@ -13,7 +13,14 @@ const config: Config = {
       tsconfig: 'tsconfig.jest.json',
       diagnostics: false,
     }],
+    // @noble/post-quantum and its own @noble/* 2.x dependencies ship ES modules only; compile them to
+    // CommonJS for Jest (Next bundles them natively). Nothing else in node_modules is transformed.
+    '/node_modules/@noble/post-quantum/.+\\.js$': ['ts-jest', {
+      tsconfig: 'tsconfig.jest.json',
+      diagnostics: false,
+    }],
   },
+  transformIgnorePatterns: ['^(?!.*/node_modules/@noble/post-quantum/).*/node_modules/', '\\.pnp\\.[^\\/]+$'],
   testMatch: [
     '**/__tests__/**/*.test.ts',
     '**/*.test.ts',
