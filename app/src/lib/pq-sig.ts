@@ -95,11 +95,13 @@ export function decodePqSeed(raw: string): Uint8Array | null {
 }
 
 export function decodePqPublicKey(b64: unknown): Uint8Array | null {
+  if (typeof b64 !== 'string' || b64.length !== 2604) return null; // 1,952 bytes in canonical base64
   const bytes = decodeBase64Strict(b64);
   return bytes && bytes.length === ML_DSA_65_PUBLIC_KEY_BYTES ? bytes : null;
 }
 
 export function decodePqSignature(b64: unknown): Uint8Array | null {
+  if (typeof b64 !== 'string' || b64.length !== 4412) return null; // 3,309 bytes in canonical base64
   const bytes = decodeBase64Strict(b64);
   return bytes && bytes.length === ML_DSA_65_SIGNATURE_BYTES ? bytes : null;
 }
@@ -145,16 +147,17 @@ export function parsePqKey(raw: string | undefined | null, ed25519Seed?: Uint8Ar
 }
 
 /**
- * ML-DSA-65 signature (3,309 bytes) over `msg` with `context`. Hedged: the
- * library adds 32 fresh random bytes. `rnd` exists only for the FIPS 204
- * known-answer tests (it fixes those 32 bytes); production code never passes it.
+ * ML-DSA-65 signature (3,309 bytes) over `msg` with `context`. Hedged, and
+ * explicitly so: 32 fresh bytes from the platform CSPRNG are passed as the
+ * FIPS 204 `rnd` on every call, independent of the library's default. `rnd`
+ * exists only for the known-answer tests; production code never passes it.
  * Throws on any failure, so a caller can never store a half-made signature.
  */
 export function signPq(secretKey: Uint8Array, msg: Uint8Array, context: string | Uint8Array = BG_EVENT_PQ_CONTEXT, rnd?: Uint8Array): Uint8Array {
   if (secretKey.length !== ML_DSA_65_SECRET_KEY_BYTES) throw new RangeError('ML-DSA-65 secret key must be 4032 bytes');
   if (rnd !== undefined && rnd.length !== 32) throw new RangeError('rnd must be 32 bytes');
-  const opts = rnd === undefined ? { context: contextBytes(context) } : { context: contextBytes(context), extraEntropy: rnd };
-  const sig = ml_dsa65.sign(msg, secretKey, opts);
+  const entropy = rnd ?? globalThis.crypto.getRandomValues(new Uint8Array(32));
+  const sig = ml_dsa65.sign(msg, secretKey, { context: contextBytes(context), extraEntropy: entropy });
   if (sig.length !== ML_DSA_65_SIGNATURE_BYTES) throw new Error('ML-DSA-65 signature has an unexpected size');
   return sig;
 }

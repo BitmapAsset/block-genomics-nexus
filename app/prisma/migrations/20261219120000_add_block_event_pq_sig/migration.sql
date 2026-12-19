@@ -29,11 +29,13 @@ ALTER TABLE "BlockEventPqSig" ADD CONSTRAINT "BlockEventPqSig_eventId_fkey" FORE
 ALTER TABLE "public"."BlockEventPqSig" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "public"."BlockEventPqSig" FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Service role bypass" ON "public"."BlockEventPqSig";
-CREATE POLICY "Service role bypass" ON "public"."BlockEventPqSig" AS PERMISSIVE TO service_role USING (true) WITH CHECK (true);
 
--- Supabase-only roles: guarded so a stock Postgres replay (no anon role) still applies.
+-- Supabase-only roles: guarded so a stock Postgres replay (no service_role / anon role) still applies.
 DO $$
 BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    EXECUTE 'CREATE POLICY "Service role bypass" ON "public"."BlockEventPqSig" AS PERMISSIVE TO service_role USING (true) WITH CHECK (true)';
+  END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
     EXECUTE 'REVOKE ALL ON "public"."BlockEventPqSig" FROM anon';
   END IF;

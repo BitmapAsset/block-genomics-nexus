@@ -257,8 +257,25 @@ export function pqSigning(now: number = Date.now()): PqSigning {
  */
 export function pqPublishOptions(): PublishedPqOptions | undefined {
   if (!pqConfigured() && RETIRED_PQ_KEYS.length === 0) return undefined;
-  const s = pqSigning();
-  return { key: s.mode === 'on' ? s.key : null, retired: RETIRED_PQ_KEYS, requiredFrom: s.requiredFrom };
+  // The key and the cutover are read independently: a typo in
+  // BG_EVENT_PQ_REQUIRED_FROM must not take a valid live key off the file
+  // (that would orphan every proof it already signed). Public half only.
+  const st = pqKeyState();
+  const reqRaw = (process.env.BG_EVENT_PQ_REQUIRED_FROM ?? '').trim();
+  return {
+    key: st.state === 'ready' ? { kid: st.key.kid, publicKey: Uint8Array.from(st.key.publicKey) } : null,
+    retired: RETIRED_PQ_KEYS,
+    requiredFrom: isCanonicalInstant(reqRaw) ? reqRaw : null,
+  };
+}
+
+/**
+ * Proof reads look in BlockEventPqSig only once post-quantum signing has ever
+ * been configured here (a variable set, or a retired ML-DSA-65 key listed).
+ * Before that no event can have a row, and the table may not exist yet.
+ */
+function pqEverConfigured(): boolean {
+  return pqConfigured() || RETIRED_PQ_KEYS.length > 0;
 }
 
 /** For the health route: null while neither variable is set. Carries no key material. */
@@ -286,9 +303,11 @@ export function pqStatus(): null | {
 
 /** Prisma P2021 / Postgres 42P01 for the post-quantum signature table. */
 function isPqTableMissingError(err: unknown): boolean {
-  const e = err as { code?: string; meta?: { code?: string }; message?: string } | null;
-  return !!e && typeof e.message === 'string' && e.message.includes('BlockEventPqSig') &&
-    (e.code === 'P2021' || e.code === '42P01' || e.meta?.code === '42P01' || /does not exist/i.test(e.message));
+  const e = err as { code?: string; meta?: { code?: string; table?: string }; message?: string } | null;
+  if (!e) return false;
+  const names = (typeof e.message === 'string' && e.message.includes('BlockEventPqSig')) ||
+    (typeof e.meta?.table === 'string' && e.meta.table.includes('BlockEventPqSig'));
+  return names && (e.code === 'P2021' || e.code === '42P01' || e.meta?.code === '42P01' || /does not exist/i.test(e.message ?? ''));
 }
 
 // ── Privacy (spec §5.6) ──────────────────────────────────────────────────
@@ -514,6 +533,12 @@ export async function emitBlockEvent(input: EmitInput, db: Db = prisma): Promise
         const seq = head ? head.seq + 1 : 1;
         const prev = head ? head.hash : GENESIS_PREV;
         const ts = new Date();
+        // The config was read before the lock; the event's time is only known
+        // now. An emit that crosses the cutover without a key must not commit
+        // an event every verifier would refuse.
+        if (pq.mode !== 'on' && pq.requiredFrom !== null && ts.getTime() >= Date.parse(pq.requiredFrom)) {
+          throw new Error('post-quantum signature required from the cutover and no key is set');
+        }
         const id = ulid(ts.getTime());
         const hashed = { id, block: input.block, seq, kind: input.kind, actor, signer, summary, payloadHash, prev, ts: ts.toISOString() };
         const hash = eventHash(hashed);
@@ -703,6 +728,9 @@ export async function getEventProof(block: number, id: string, db: Db = prisma):
     if (pqSig) proof.pqSig = pqSig;
     return proof;
   } catch (err) {
+    // The signature table missing while post-quantum is configured: a 503 for
+    // this proof, not the events-table back-off for everything.
+    if (isPqTableMissingError(err)) throw err;
     if (isTableMissingError(err)) {
       noteTableMissing();
       return 'disabled';
@@ -719,15 +747,12 @@ export async function getEventProof(block: number, id: string, db: Db = prisma):
  * transient failure is a 503 and never an immutable proof without `pqSig`.
  */
 async function storedPqSig(db: Db, eventId: string): Promise<PqSignature | null> {
+  if (!pqEverConfigured()) return null;
+  // From here on a missing model or table is an error (a 503), never a proof
+  // quietly served without its signature.
   const model = db?.blockEventPqSig;
-  if (!model) return null;
-  let row: { alg: string; kid: string; sig: Uint8Array } | null;
-  try {
-    row = await model.findUnique({ where: { eventId } });
-  } catch (err) {
-    if (isTableMissingError(err)) return null;
-    throw err;
-  }
+  if (!model) throw new Error('post-quantum signature store unavailable (client has no BlockEventPqSig model)');
+  const row: { alg: string; kid: string; sig: Uint8Array } | null = await model.findUnique({ where: { eventId } });
   if (!row) return null;
   return { alg: row.alg as PqSignature['alg'], kid: row.kid, sig: encodeBase64(Uint8Array.from(row.sig)) };
 }

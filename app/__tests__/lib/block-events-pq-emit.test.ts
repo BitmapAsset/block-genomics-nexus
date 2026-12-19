@@ -25,7 +25,7 @@ jest.mock('next/server', () => ({
 jest.mock('@/lib/api-rate-limit', () => ({ enforceRateLimit: async () => ({ response: null, headers: {} }) }));
 
 import * as core from '@/lib/block-event-core';
-import { emitBlockEvent, eventStats, getEventProof, __resetBlockEventsState } from '@/lib/block-events';
+import { emitBlockEvent, eventStats, getEventProof, pqPublishOptions, __resetBlockEventsState } from '@/lib/block-events';
 import { derivePqKeyPair } from '@/lib/pq-sig';
 import { GET as keysGet } from '@/app/.well-known/bg-event-keys.json/route';
 import { GET as healthGet } from '@/app/api/v1/health/events/route';
@@ -92,8 +92,11 @@ describe('feature off (BG_EVENT_PQ_SIGNING_KEY unset, empty or blank)', () => {
     expect(e).not.toBeNull();
     expect(Object.keys((create.mock.calls[0] as any[])[0].data).sort()).toEqual(OLD_ROW_KEYS);
     expect(db.__pqRows).toHaveLength(0);
+    const read = jest.spyOn(db.blockEventPqSig, 'findUnique');
     const proof = await getEventProof(BLOCK, e!.id, db);
     expect('pqSig' in (proof as object)).toBe(false);
+    // Never configured: the proof read does not even look at the new table.
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('a stored row reads back as the same proof bytes origin/main served', async () => {
@@ -234,19 +237,75 @@ describe('set but unusable: an error, never Ed25519 alone', () => {
   });
 });
 
-describe('proof read when the new table is missing', () => {
-  it('no pqSig and no back-off; any other read error is not swallowed', async () => {
+describe('proof read once post-quantum is configured: the store failing is an error, never a proof without pqSig', () => {
+  beforeEach(() => {
+    process.env.BG_EVENT_PQ_SIGNING_KEY = PQ_SEED;
+  });
+
+  it('table missing: the read fails (503 in the route) and every other event is not backed off', async () => {
     const db = storeWithPq();
     const e = await emitBlockEvent(moved, db);
     db.blockEventPqSig.findUnique = async () => {
-      throw Object.assign(new Error('The table `public.BlockEventPqSig` does not exist in the current database.'), { code: 'P2021' });
+      throw Object.assign(new Error('The table `public.BlockEventPqSig` does not exist in the current database.'), { code: 'P2021', meta: { table: 'public.BlockEventPqSig' } });
     };
-    const p = await getEventProof(BLOCK, e!.id, db);
-    expect('pqSig' in (p as object)).toBe(false);
+    await expect(getEventProof(BLOCK, e!.id, db)).rejects.toThrow(/BlockEventPqSig/);
     expect(eventStats().backoffUntil).toBeNull();
+  });
+
+  it('a client without the model fails; any other read error is not swallowed', async () => {
+    const db = storeWithPq();
+    const e = await emitBlockEvent(moved, db);
     db.blockEventPqSig.findUnique = async () => {
       throw new Error('connection reset');
     };
     await expect(getEventProof(BLOCK, e!.id, db)).rejects.toThrow('connection reset');
+    const noModel = { blockEvent: db.blockEvent };
+    await expect(getEventProof(BLOCK, e!.id, noModel)).rejects.toThrow(/store unavailable/);
+  });
+
+  it('the table-missing check also reads Prisma meta.table when the message names no table', async () => {
+    const db = storeWithPq();
+    db.blockEventPqSig.create = async () => {
+      throw Object.assign(new Error('The table does not exist in the current database.'), { code: 'P2021', meta: { table: 'public.BlockEventPqSig' } });
+    };
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await emitBlockEvent(moved, db)).toBeNull();
+    expect(eventStats()).toMatchObject({ lost: 1, backoffUntil: null });
+  });
+});
+
+describe('cutover and publication edge cases', () => {
+  it('an emit that crosses the cutover without a key does not commit an Ed25519-only event', async () => {
+    process.env.BG_EVENT_PQ_REQUIRED_FROM = new Date(Date.now() + 300).toISOString();
+    const db = storeWithPq();
+    // The transaction starts after the cutover (the config was read before it).
+    const inner = db.$transaction;
+    db.$transaction = async (fn: any, opts: any) => {
+      await new Promise((r) => setTimeout(r, 600));
+      return inner(fn, opts);
+    };
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await emitBlockEvent(moved, db)).toBeNull();
+    expect(db.__rows).toHaveLength(0);
+    expect(eventStats().lost).toBe(1);
+  });
+
+  it('a malformed BG_EVENT_PQ_REQUIRED_FROM refuses events but keeps the live key published', async () => {
+    process.env.BG_EVENT_PQ_SIGNING_KEY = PQ_SEED;
+    process.env.BG_EVENT_PQ_REQUIRED_FROM = '2027-06-01T00:00:00';
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await emitBlockEvent(moved, storeWithPq())).toBeNull();
+    const doc = await json(keysGet());
+    expect(doc.keys.map((k: any) => [k.alg, k.kid])).toEqual([['ed25519', expect.any(String)], ['ML-DSA-65', PQ.kid]]);
+    expect('pqRequiredFrom' in doc).toBe(false);
+  });
+
+  it('the publish options carry the public key only, a copy, never the secret key', () => {
+    process.env.BG_EVENT_PQ_SIGNING_KEY = PQ_SEED;
+    const o = pqPublishOptions()!;
+    expect(Object.keys(o.key!).sort()).toEqual(['kid', 'publicKey']);
+    expect(Buffer.from(o.key!.publicKey).equals(Buffer.from(PQ.publicKey))).toBe(true);
+    o.key!.publicKey[0] ^= 1;
+    expect(Buffer.from(pqPublishOptions()!.key!.publicKey).equals(Buffer.from(PQ.publicKey))).toBe(true);
   });
 });

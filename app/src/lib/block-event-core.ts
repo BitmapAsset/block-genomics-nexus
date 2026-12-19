@@ -536,8 +536,12 @@ export function verifyEventProof(
   options: VerifyEventProofOptions = {},
 ): ProofCheck {
   const keys: PublishedKey[] = Array.isArray(keysOrDoc) ? keysOrDoc : Array.isArray(keysOrDoc?.keys) ? keysOrDoc.keys : [];
-  const docCutover = Array.isArray(keysOrDoc) ? undefined : keysOrDoc?.pqRequiredFrom;
-  const cutover = options.pqRequiredFrom !== undefined ? options.pqRequiredFrom : docCutover;
+  // A cutover is "given" when the option or the document carries the key at all;
+  // a given but null / non-string / non-canonical value fails closed, never "no cutover".
+  const optGiven = !!options && Object.prototype.hasOwnProperty.call(options, 'pqRequiredFrom') && options.pqRequiredFrom !== undefined;
+  const docGiven = !Array.isArray(keysOrDoc) && !!keysOrDoc && Object.prototype.hasOwnProperty.call(keysOrDoc, 'pqRequiredFrom') && keysOrDoc.pqRequiredFrom !== undefined;
+  const cutoverGiven = optGiven || docGiven;
+  const cutover: unknown = optGiven ? options.pqRequiredFrom : docGiven ? (keysOrDoc as PublishedKeysDocument).pqRequiredFrom : undefined;
   const checks: Record<string, boolean> = {};
   const e = proof.event;
   const eventAt = Date.parse(e.ts);
@@ -580,13 +584,15 @@ export function verifyEventProof(
 
   // Post-quantum signature. `checks.pqSig` exists only when the proof carries
   // the field or a cutover requires it, so a classical-only proof checked
-  // without a cutover reports exactly the checks it always did.
+  // without a cutover reports exactly the checks it always did. Every time this
+  // part compares must be a canonical instant (the server always writes one).
+  const pqEventAt = isCanonicalInstant(e.ts) ? Date.parse(e.ts) : null;
   const pqKeyFor = (kid: string): Uint8Array | null => {
     const k = keys.find((x) => x.kid === kid && x.alg === ML_DSA_65_ALG);
     if (!k) return null;
     if (k.retiredAt !== undefined) {
-      const retiredAt = Date.parse(k.retiredAt);
-      if (!Number.isFinite(retiredAt) || !Number.isFinite(eventAt) || eventAt >= retiredAt) return null;
+      // Canonical instants only: `Date.parse` also accepts local-time and bare-year forms.
+      if (!isCanonicalInstant(k.retiredAt) || pqEventAt === null || pqEventAt >= Date.parse(k.retiredAt)) return null;
     }
     const pub = decodePqPublicKey(k.publicKey);
     return pub && pqKeyId(pub) === kid ? pub : null;
@@ -594,10 +600,9 @@ export function verifyEventProof(
   const hasPq = Object.prototype.hasOwnProperty.call(proof, 'pqSig') && proof.pqSig !== undefined;
   let cutoverInvalid = false;
   let pqRequired = false;
-  if (cutover !== undefined && cutover !== null) {
-    const at = Date.parse(cutover);
-    if (typeof cutover !== 'string' || !Number.isFinite(at) || !Number.isFinite(eventAt)) cutoverInvalid = true;
-    else pqRequired = eventAt >= at;
+  if (cutoverGiven) {
+    if (!isCanonicalInstant(cutover) || pqEventAt === null) cutoverInvalid = true;
+    else pqRequired = pqEventAt >= Date.parse(cutover);
   }
   if (hasPq) {
     const p = proof.pqSig as unknown;

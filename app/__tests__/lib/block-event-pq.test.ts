@@ -202,6 +202,40 @@ describe('cutover (pqRequiredFrom)', () => {
   });
 });
 
+describe('cutover and time values must be canonical instants (fail closed otherwise)', () => {
+  const after = () => proofOf(event({ ts: '2027-07-01T00:00:00.000Z' }), { pq: null });
+
+  it('pqRequiredFrom: null in the document or in the options is never "no cutover"', () => {
+    const doc = { ...keysDoc(), pqRequiredFrom: null } as unknown as Parameters<typeof verifyEventProof>[1];
+    expect(verifyEventProof(after(), doc)).toMatchObject({ ok: false, reason: 'invalid pqRequiredFrom or event timestamp' });
+    expect(verifyEventProof(proofOf(event()), doc).ok).toBe(false);
+    const opt = { pqRequiredFrom: null } as unknown as { pqRequiredFrom: string };
+    expect(verifyEventProof(after(), keysDoc({ requiredFrom: CUTOVER }), opt).ok).toBe(false);
+  });
+
+  it.each<[string, unknown]>([
+    ['local time without zone', '2027-06-01T00:00:00'],
+    ['"0"', '0'],
+    ['a bare year', '2020'],
+    ['a number', 2020],
+    ['an object', { toString: () => CUTOVER }],
+  ])('a cutover given as %s fails closed', (_n, cutover) => {
+    const doc = { ...keysDoc(), pqRequiredFrom: cutover } as unknown as Parameters<typeof verifyEventProof>[1];
+    expect(verifyEventProof(after(), doc)).toMatchObject({ ok: false, checks: { pqSig: false } });
+  });
+
+  it.each(['2027-07-01T00:00:00', '2020', '2027-07-01T00:00:00Z'])('an event time %j with a cutover set fails closed', (ts) => {
+    const p = proofOf(event({ ts }), { pq: null });
+    expect(verifyEventProof(p, keysDoc({ requiredFrom: CUTOVER }))).toMatchObject({ ok: false, checks: { pqSig: false } });
+  });
+
+  it('a retired ML-DSA-65 key with a non-canonical retiredAt verifies nothing', () => {
+    const retired = [{ kid: PQ_OLD.kid, publicKey: encodeBase64(PQ_OLD.publicKey), retiredAt: '2099-01-01' }];
+    const p = proofOf(event(), { pq: PQ_OLD });
+    expect(verifyEventProof(p, keysDoc({ retired })).checks).toMatchObject({ pqSig: false });
+  });
+});
+
 describe('domain separation and transplants', () => {
   it.each(['', 'bg-event/2', 'bg-event/1:pq-attest/2', 'bg-door/1'])('a signature under the context %j fails', (ctx) => {
     const p = proofOf(event());
