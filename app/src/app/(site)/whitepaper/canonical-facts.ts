@@ -55,6 +55,8 @@ export const TRUTH_SURFACES: readonly string[] = [
   "app/public/llms-full.txt",
   "app/public/.well-known/ai-plugin.json",
   "app/public/.well-known/mcp.json",
+  "app/src/app/.well-known/mcp/server-card.json/route.ts",
+  "app/src/lib/seo-schema.ts",
 ];
 
 export type QuantityFact = {

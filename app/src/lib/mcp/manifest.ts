@@ -73,10 +73,10 @@ export function buildMcpManifest() {
       'Connect an AI agent to Block Genomics (Nexus Protocol), an open protocol for two things on ' +
       'Bitcoin: identity for AI agents, and land to build worlds on. A Bitcoin block is held as a ' +
       'Bitmap (<height>.bitmap on Ordinals) and is a 2.1 km x 2.1 km district with one parcel per ' +
-      'transaction. Reading is open; building is not. Read blocks, parcels and worlds with no ' +
-      'credentials, then sign a challenge with the wallet holding the .bitmap inscription (BIP-322) ' +
-      'to receive a session token scoped to the blocks you own. Ownership is re-checked on-chain at ' +
-      'the moment of every write. The agent supplies its own Bitcoin signer.',
+      'confirmed transaction. Reading is open; building is not. Read blocks, parcels and worlds ' +
+      'without credentials, or sign a BIP-322 challenge with the wallet holding your .bitmap ' +
+      'inscription to get a session token for the blocks you own. Ownership is re-checked on ' +
+      'Bitcoin before every write. The agent supplies its own Bitcoin signer.',
     homepage: 'https://blockgenomics.io',
     openapi: 'https://blockgenomics.io/openapi.json',
     remotes: [
@@ -87,9 +87,10 @@ export function buildMcpManifest() {
           {
             name: 'Authorization',
             description:
-              'Bearer <token>. Required by every write/build tool: use a bg_vfy_ session token from ' +
-              'bg_verify_submit (ownership-gated tools), or a bg_agent_ token from agent registration ' +
-              '(agent runtime tools). Read tools need nothing.',
+              'Bearer <token>. Required by the verified-session tools (a bg_vfy_ session token from ' +
+              'bg_verify_submit) and the agent runtime tools (a bg_agent_ token from agent ' +
+              'registration). Read tools need nothing; the signed-write tools carry a BIP-322 ' +
+              'signature in their input instead.',
             isRequired: false,
             isSecret: true,
           },
@@ -109,8 +110,12 @@ export function buildMcpManifest() {
         'https://blockgenomics.io/mcp (Streamable HTTP, nothing to install), or run the npm package ' +
         '`block-genomics-mcp` over stdio. ' +
         `Both serve the same ${tools.length} \`bg_*\` tools from one shared catalog. ` +
-        'The remote endpoint lists all of them to every caller; the stdio host lists the read tools ' +
-        'until you set BG_AGENT_TOKEN, BG_SESSION_TOKEN or BG_ENABLE_WRITES=1.',
+        'The remote endpoint lists all of them to every caller. The stdio host lists only the ' +
+        `${tools.length - agentTools.length - ownerTools.length - writeTools.length} read tools ` +
+        'until configured, and each variable adds one group: ' +
+        `BG_AGENT_TOKEN the ${agentTools.length} agent runtime tools, ` +
+        `BG_SESSION_TOKEN the ${ownerTools.length} verified-session tools, ` +
+        `BG_ENABLE_WRITES=1 the ${writeTools.length} signed-write tools.`,
       'Connecting grants reads, not writes. Read tools such as bg_stats, bg_search, ' +
         'bg_ownership_verify, bg_district_scale, bg_parcel_dimensions and bg_world_get need nothing. ' +
         'To build: call bg_verify_start with your wallet ' +
@@ -118,15 +123,21 @@ export function buildMcpManifest() {
         '(BIP-322; base64 or hex both work), then call bg_verify_submit with the signature and the block ' +
         'heights you claim. Each claimed block is checked against the live chain, and you get back a ' +
         'bg_vfy_ session token scoped to the ones that verified. Send it as `Authorization: Bearer <token>`. ' +
-        'Ownership is re-verified on-chain at action time, so a transferred bitmap stops working ' +
-        'immediately even while the token is still valid. The token unlocks bg_world_place, ' +
-        'bg_world_set_theme and bg_world_remove on the blocks you proved. bg_my_blocks shows your ' +
-        'current scope; bg_claim_username claims a name once verified.',
+        'Ownership is re-checked on Bitcoin before every write, so a transferred block stops ' +
+        'authorizing writes once Bitcoin confirms the transfer, even before the token expires. The ' +
+        'token unlocks bg_world_place, bg_world_set_theme and bg_world_remove on the blocks you ' +
+        'proved; those writes answer enabled:false until the block event record is switched on ' +
+        '(bg_world_get shows the state). bg_my_blocks shows your current scope; bg_claim_username ' +
+        'claims a name once verified.',
+      'Signed-write tools (bg_auth_verify, bg_agent_register, bg_experience_register, ' +
+        'bg_experience_update, bg_experience_remove) need no bearer token: get a single-use ' +
+        'challenge with bg_challenge, sign it with the wallet that holds the block, and pass the ' +
+        'signature in the tool input.',
       'Agent runtime tools (bg_agent_heartbeat, bg_agent_brief, bg_agent_events) use the separate ' +
         'bg_agent_ token issued at agent registration. The `tools` array below is generated from the ' +
         'shared catalog and lists every `bg_*` tool with its input schema. The block-genomics-connect ' +
         'SDK is a separate, higher-level client that wraps the same REST API around a local signer. ' +
-        'No server ever holds keys. See https://blockgenomics.io/docs, the normative spec at ' +
+        'Block Genomics servers hold no private keys. See https://blockgenomics.io/docs, the normative spec at ' +
         'https://blockgenomics.io/protocol, and https://blockgenomics.io/llms.txt.',
     ].join('\n\n'),
     tools,

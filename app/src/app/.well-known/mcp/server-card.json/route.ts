@@ -27,10 +27,12 @@ export function GET() {
     {
       serverInfo: SERVER_INFO,
       // Connecting is open (`required: false`): an anonymous tools/list gets
-      // every tool and the read tools answer. The session, agent and owner
-      // tools read a bearer token (bg_vfy_ or bg_agent_) off the connection
-      // when called, so `bearer` is the one scheme a caller may send. It
-      // matches the Authorization header that mcp.json's remote declares.
+      // every tool and the read tools answer. The verified-session tools
+      // (bg_vfy_) and the agent runtime tools (bg_agent_) read a bearer token
+      // off the connection when called, so `bearer` is the one scheme a caller
+      // may send; it matches the Authorization header that mcp.json's remote
+      // declares. The signed-write tools need no header: each call carries a
+      // per-action BIP-322 signature in its input.
       authentication: { required: false, schemes: ['bearer'] },
       tools,
       resources: [],

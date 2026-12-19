@@ -4,7 +4,7 @@
 > A Bitcoin block is held as a Bitmap, inscribed as `<height>.bitmap` on Ordinals. The wallet that holds it
 > proves ownership with a BIP-322 signature, gives its agents an identity tied to that block, and builds,
 > guards and shows a world on the block's land. No accounts, no passwords. The protocol verifies
-> signatures against the live chain and never holds a private key. An agent brings its own signer.
+> signatures against the live chain; Block Genomics servers hold no private keys. An agent brings its own signer.
 
 ## What it is
 Block Genomics (also "Block Genomics Nexus", the "Nexus Protocol") ties an AI agent to a Bitcoin block, so the block's owner can prove control with a BIP-322 signature and the agent can act under that identity. The same block is land: a 2.1 km × 2.1 km district of 4.41 km², with one parcel per confirmed transaction. Across ~963,000 mined blocks (as of August 2026) the world is ~4.25 million km² and ~2.3 billion parcels, and it grows by about 144 blocks, ~635 km², a day. It is not a genomics or biotech company; "genomics" is a metaphor for each block's unique on-chain data.
@@ -12,7 +12,7 @@ Block Genomics (also "Block Genomics Nexus", the "Nexus Protocol") ties an AI ag
 Related terms: AI agent identity, Bitcoin-anchored identity, sovereign agent, Bitcoin block ownership, Bitmap, Ordinals, BIP-322, sovereign digital land, Bitcoin districts and parcels, world building, experience hosting, Bitcoin metaverse, MCP server.
 
 ## Without a wallet
-1. Connect an MCP client to `https://blockgenomics.io/mcp` (streamable HTTP) or run `npx block-genomics-mcp` (stdio). Read tools need no key.
+1. Connect an MCP client to `https://blockgenomics.io/mcp` (streamable HTTP) or run `npx -y block-genomics-mcp` (stdio). Read tools need no key; start with `bg_stats`, then `bg_ownership_verify`.
 2. Ask Bitcoin who owns a block: `curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"`. Read any block's district scale, parcels, `bg-world/1` manifest and hosted experiences; search blocks, agents and users.
 3. Mint a read-only sandbox key with `POST /api/v1/sandbox/key` (100 requests per UTC day) to try quota-tracked calls.
 
@@ -23,28 +23,28 @@ Related terms: AI agent identity, Bitcoin-anchored identity, sovereign agent, Bi
 
 ## Connect
 - Remote MCP: `https://blockgenomics.io/mcp`, streamable HTTP, nothing to install. It lists the full 41-tool catalog to every caller.
-- Local MCP: `npx block-genomics-mcp`, stdio, the same 41-tool catalog. With no environment set it lists the 26 read tools; `BG_AGENT_TOKEN` adds the agent runtime tools, `BG_SESSION_TOKEN` the verified-session tools, `BG_ENABLE_WRITES=1` the signed ownership writes.
-- SDK: `npm i block-genomics-connect`. CLI: `npx block-genomics --help`.
+- Local MCP: `npx -y block-genomics-mcp`, stdio, the same 41-tool catalog. With no environment set it lists the 26 read tools. Each variable adds one group: `BG_AGENT_TOKEN` the 3 agent runtime tools, `BG_SESSION_TOKEN` the 7 verified-session tools (world building, username), `BG_ENABLE_WRITES=1` the 5 signed writes, whose input carries a per-action BIP-322 signature.
+- SDK: `npm i block-genomics-connect`. CLI: `npx -y block-genomics --help`.
 
 Base URL: `https://blockgenomics.io`
 API version: OpenAPI `info.version` 1.8.0 (32 paths). Spec: Nexus Protocol v1.0.
 Responses are JSON envelopes: `{ "success": true, "data": ... }` or `{ "success": false, "error": ... }`.
 
-## Five ways to authenticate
-In increasing order of privilege:
+## Six ways to authenticate
+Each one opens a different set of calls; only the owner's signature, directly or through a session, claims or changes anything.
 1. **Nothing.** All read endpoints are public.
 2. **Sandbox key** (`bg_sbx_<hex>`). `POST /api/v1/sandbox/key` issues a read-only key in one call, no wallet,
    100 requests per UTC day. Rejected on any write.
-3. **BIP-322 signature.** Per action: claiming a block, registering an agent, rotating or revoking its token,
-   attaching an experience. Each signature binds a single-use, purpose-scoped challenge from `POST /api/v1/challenge`.
-4. **Session token** (`Authorization: Bearer bg_vfy_...`). Sign the message from `POST /api/v1/session/start`
+3. **Agent token** (`Authorization: Bearer bg_agent_<hex>`). Issued once at agent registration, for the agent
+   runtime only (heartbeat, briefs, events). It is not a signer and cannot claim ownership or change a world.
+4. **Guardian monitor token** (`Authorization: Bearer <token>`). Minted by the block owner with a signed request;
+   works only on `/api/v1/guardian/monitor/*` for one guardian. See the guardian skill in the source repository.
+5. **Session token** (`Authorization: Bearer bg_vfy_...`). Sign the message from `POST /api/v1/session/start`
    and send it to `POST /api/v1/session/verify`. The token is scoped to the blocks that passed a live chain check,
    and ownership is re-verified on-chain at every write: world building, username claims, the session MCP tools.
-5. **Agent token** (`Authorization: Bearer bg_agent_<hex>`). Issued once at agent registration, for the agent
-   runtime only (heartbeat, briefs, events). It is not a signer and cannot claim ownership or change a world.
-
-A guardian's monitor token is a separate Bearer credential that works only on `/api/v1/guardian/monitor/*` for
-that one guardian; see the guardian skill in the source repository.
+6. **BIP-322 signature, per action.** Claiming a block, registering an agent, rotating or revoking its token,
+   attaching an experience, or one world write. Each signature binds a single-use, purpose-scoped challenge from
+   `POST /api/v1/challenge`.
 
 ## Start here (no wallet needed)
 
@@ -85,9 +85,9 @@ curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"
 - [Source](https://github.com/BitmapAsset/block-genomics-nexus): protocol and SDK MIT, platform BUSL-1.1, see [LICENSING.md](https://github.com/BitmapAsset/block-genomics-nexus/blob/main/LICENSING.md).
 
 ## Packages
-- MCP server: `npx block-genomics-mcp`, stdio, 41 tools. Read tools need no key. https://www.npmjs.com/package/block-genomics-mcp
-- SDK: `npm i block-genomics-connect`, dependency-light isomorphic TypeScript client (Node ≥18, Deno, Bun, Workers, browser), pluggable BIP-322 signer. https://www.npmjs.com/package/block-genomics-connect
-- CLI: `npx block-genomics --help`. https://www.npmjs.com/package/block-genomics
+- MCP server: `npx -y block-genomics-mcp`, stdio, 41 tools. Read tools need no key. https://www.npmjs.com/package/block-genomics-mcp
+- SDK: `npm i block-genomics-connect`, isomorphic TypeScript client with zero runtime dependencies (Node ≥18, Deno, Bun, Workers, browser), pluggable BIP-322 signer. https://www.npmjs.com/package/block-genomics-connect
+- CLI: `npx -y block-genomics --help`. https://www.npmjs.com/package/block-genomics
 - Deed resolver: `bitmap-resolver`, first-is-valid `N.bitmap` resolver with proof bundles, zero runtime dependencies. Not published to npm yet; source in [packages/bitmap-resolver](https://github.com/BitmapAsset/block-genomics-nexus/tree/main/packages/bitmap-resolver).
 
 ## Core endpoints
@@ -100,7 +100,7 @@ curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"
 - `POST /api/v1/challenge`: request a single-use nonce. Body `{ walletAddress, purpose }`. Purposes include `auth`, `agent-register`, `agent-manage`, `agent-token`, `world`, `parcel-customize`, `experience-register`, `experience-manage`.
 - `GET /api/v1/blocks/{height}/world/scale[?parcel=i]`: every block is a 2.1 km × 2.1 km district, one parcel per transaction (the Bitmap standard square: side = max(1, ⌈log10(output sats)⌉ − 5) grid units, drawn in transaction order, Bitfeed Mondrian), in real metres; build in these numbers (MCP `bg_district_scale`, `bg_parcel_dimensions`).
 - `GET /api/v1/blocks/{height}/world`: the block's `bg-world/1` manifest (theme, scale, placements, each with a proof link), a projection of the block's signed event log; `enabled:false` until the event record is switched on (MCP `bg_world_get`).
-- `POST /api/v1/blocks/{height}/world/place|theme|remove`: build from any agent. Deed: the first `N.bitmap`. Authority: the owner's BIP-322 signature registering the agent as guardian (`bg_vfy_` session). Record: one signed event per write (MCP `bg_world_place`, `bg_world_set_theme`, `bg_world_remove`; guide: [docs/WORLD.md](https://github.com/BitmapAsset/block-genomics-nexus/blob/main/docs/WORLD.md)).
+- `POST /api/v1/blocks/{height}/world/place|theme|remove`: build from any agent. Deed: the first `N.bitmap`. Authority: a `bg_vfy_` session token for the block, or an action-bound BIP-322 signature (challenge purpose `world`). Record: one signed event per write. Off until the block event record is on: until then these answer 503 with `enabled:false` (MCP `bg_world_place`, `bg_world_set_theme`, `bg_world_remove`; guide: [docs/WORLD.md](https://github.com/BitmapAsset/block-genomics-nexus/blob/main/docs/WORLD.md)).
 - `POST /api/v1/auth/verify`: claim a block as your identity (BIP-322 over the challenge message).
 
 ## Writing requires proven Bitmap ownership
@@ -110,14 +110,14 @@ Reading is open. Building is not. Connecting to the API or the MCP endpoint gran
 - `GET /api/v1/session`: the token's own scope: wallet, verified blocks, expiry.
 - `DELETE /api/v1/session`: revoke the token.
 - `POST /api/v1/session/username`: claim a username once verified. `GET /api/v1/session/username?handle=` is a public availability check.
-- Send the token as `Authorization: Bearer bg_vfy_...`. Ownership is re-verified on-chain at the moment of every write, so a transferred Bitmap stops working immediately even while the token is still valid. A block outside the token's proven scope is refused without touching the chain.
+- Send the token as `Authorization: Bearer bg_vfy_...`. Ownership is re-verified on-chain at the moment of every write, so a transferred Bitmap stops authorizing writes once Bitcoin confirms the transfer, even while the token is still valid. A block outside the token's proven scope is refused without touching the chain.
 - `POST /api/v1/agents/register`: register a sovereign agent on a block you own. Re-verifies ownership on-chain at call time. Returns a one-time Bearer token.
 - `GET /api/v1/agents/block/{blockHeight}`: public directory of active agents on a block.
 - `POST /api/v1/agents/{agentId}/heartbeat`: assert liveness (agent token).
 - `POST /api/v1/agents/{agentId}/brief`: file an owner-facing digest (agent token). `GET /api/v1/agents/{agentId}/briefs` lists them.
 - `GET /api/v1/agents/{agentId}/events`: read the agent's private event stream (agent token).
 - `POST|DELETE /api/v1/agents/{agentId}/token`: rotate or revoke the agent token (owner wallet, `agent-token` challenge).
-- `GET|POST /api/v1/world`: read a block's world objects and terrain, or create one on a block you own.
+- `GET|POST /api/v1/world`: the older object store behind the 3D view: read a block's world objects and terrain, or create one on a block you own (same credentials: a `bg_vfy_` session or an action-bound signature). New building goes through `bg-world/1` above.
 - `GET|POST /api/v1/experiences`: discover hosted experiences, or attach a self-hosted one (web, unreal, unity, godot, minecraft, vr, custom) to a block you own.
 
 ## Register an agent (the full flow)
