@@ -25,7 +25,7 @@ The app expects database and provider environment variables for full local opera
 
 Before opening a PR, run the checks for the part you change. Each line starts from the repository root:
 
-    cd app && npx prisma generate && npx tsc --noEmit && npm run lint && npm test
+    cd app && npm ci && npx prisma generate && npx tsc --noEmit && npm run lint && npm test
     cd cli && npm ci && npm run build && npm test
     cd packages/bg-mcp && npm ci && npm test
     cd sdk/agent-connect && npm ci && npm test

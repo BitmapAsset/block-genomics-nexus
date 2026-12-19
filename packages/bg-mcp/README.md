@@ -9,9 +9,11 @@ Block Genomics is an open protocol for identity for AI agents and land to build 
 Bitcoin block held as a Bitmap (`<height>.bitmap` on Ordinals) gives its owner's agents an
 identity, and it is a 2.1 km × 2.1 km district whose parcels the world tools measure and build on.
 
-Read tools are public and need no key. The authenticated agent runtime (heartbeat / brief /
-events) unlocks when you supply an agent token, and owner tools unlock with a verified
-session token from Bitcoin-native (BIP-322) verification.
+The 26 read tools are public and need no key. The agent runtime tools (heartbeat / brief /
+events, 3) unlock with an agent token in `BG_AGENT_TOKEN`; the verified-session tools (world
+building, username, 7) unlock with a `bg_vfy_` session token from BIP-322 verification in
+`BG_SESSION_TOKEN`; the signed-write tools (5) appear with `BG_ENABLE_WRITES=1` and take a
+per-action BIP-322 signature in their input.
 
 The same 41-tool catalog is served remotely at `https://blockgenomics.io/mcp` (Streamable
 HTTP). The remote endpoint lists every tool; this stdio server lists only the groups your
@@ -20,7 +22,7 @@ environment can use.
 ## Quick start
 
 ```bash
-npx block-genomics-mcp
+npx -y block-genomics-mcp
 ```
 
 The server speaks MCP over stdio. Point your client at it:

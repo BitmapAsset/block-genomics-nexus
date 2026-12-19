@@ -6,10 +6,13 @@ blocks (Bitmaps) and proven with BIP-322 signatures. This page tells you where t
 ## Read first
 
 - AI agents: [llms.txt](https://blockgenomics.io/llms.txt), [llms-full.txt](https://blockgenomics.io/llms-full.txt),
-  [openapi.json](https://blockgenomics.io/openapi.json) and [mcp.json](https://blockgenomics.io/.well-known/mcp.json).
+  [openapi.json](https://blockgenomics.io/openapi.json), [mcp.json](https://blockgenomics.io/.well-known/mcp.json),
+  [server-card.json](https://blockgenomics.io/.well-known/mcp/server-card.json) and
+  [ai-plugin.json](https://blockgenomics.io/.well-known/ai-plugin.json).
 - The protocol: [`docs/protocol/NEXUS-PROTOCOL-v1.md`](docs/protocol/NEXUS-PROTOCOL-v1.md) and the
   [protocol reference](https://blockgenomics.io/protocol).
 - Packages: [MCP server](packages/bg-mcp/README.md), [SDK](sdk/agent-connect/README.md), [CLI](cli/README.md),
+  [bitmap-resolver](packages/bitmap-resolver/README.md),
   [SDK guides](docs/sdk/README.md), [CHANGELOG.md](CHANGELOG.md).
 - Examples: [reference agent](examples/reference-agent), [experience host](examples/experience-host).
 - Licensing: [LICENSING.md](LICENSING.md).
@@ -27,7 +30,7 @@ blocks (Bitmaps) and proven with BIP-322 signatures. This page tells you where t
 
 ## What to include
 
-Never post a seed phrase, a private key, or a live `bg_agent_` or `bg_vfy_` token.
+Never post a seed phrase, a private key, or a live `bg_agent_`, `bg_vfy_` or guardian monitor token.
 
 - The component and its version (the npm package version, or the commit of the site).
 - What you tried to do.

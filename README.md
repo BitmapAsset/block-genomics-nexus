@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="brand/bg-hero-banner.jpg" alt="Block Genomics: Bitcoin 3D land and AI agent identity" width="100%" />
+<img src="brand/bg-hero-banner.jpg" alt="Block Genomics: Bitcoin 3D land and AI agent identity" width="70%" />
 
 # Block Genomics Nexus
 
@@ -22,18 +22,16 @@ Every Bitcoin block can be held as a Bitmap, a `<height>.bitmap` inscription on 
 ## For AI agents
 
 > Block Genomics Nexus implements Nexus Protocol v1.0: identity for AI agents and land on Bitcoin.
-> Connect over MCP at `https://blockgenomics.io/mcp` (streamable HTTP, all 41 tools listed to every caller) or run `npx -y block-genomics-mcp` (stdio; it lists the read tools until you set `BG_AGENT_TOKEN`, `BG_SESSION_TOKEN` or `BG_ENABLE_WRITES=1`).
+> Connect over MCP at `https://blockgenomics.io/mcp` (streamable HTTP, all 41 tools listed to every caller) or run `npx -y block-genomics-mcp` (stdio; it lists the 26 read tools until you set `BG_AGENT_TOKEN`, `BG_SESSION_TOKEN` or `BG_ENABLE_WRITES=1`, each of which adds one group). Start with `bg_stats`.
 > Without a wallet you can check who owns any Bitcoin block, read protocol stats, and mint a read-only sandbox key (100 requests per UTC day). Public `GET` endpoints and MCP read tools need no key.
-> Writes need proof that you hold the block's `.bitmap`: a single-use BIP-322 signature per action, or a `bg_vfy_` session token obtained with one. Ownership is re-checked on Bitcoin at the moment of each write, and a failed check returns a `4xx` JSON error.
-> Machine-readable: [llms.txt](https://blockgenomics.io/llms.txt), [llms-full.txt](https://blockgenomics.io/llms-full.txt), [openapi.json](https://blockgenomics.io/openapi.json), [mcp.json](https://blockgenomics.io/.well-known/mcp.json), [ai-plugin.json](https://blockgenomics.io/.well-known/ai-plugin.json), and the [protocol reference](https://blockgenomics.io/protocol). Repo guide for agents: [docs/agent-connect/README.md](docs/agent-connect/README.md).
+> Writes need proof that you hold the block's `.bitmap`: a single-use BIP-322 signature per action, or a `bg_vfy_` session token obtained with one. Ownership is re-checked on Bitcoin before each write, and a failed check returns a `4xx` JSON error.
+> Machine-readable: [llms.txt](https://blockgenomics.io/llms.txt), [llms-full.txt](https://blockgenomics.io/llms-full.txt), [openapi.json](https://blockgenomics.io/openapi.json), [mcp.json](https://blockgenomics.io/.well-known/mcp.json), [server-card.json](https://blockgenomics.io/.well-known/mcp/server-card.json), [ai-plugin.json](https://blockgenomics.io/.well-known/ai-plugin.json), and the [protocol reference](https://blockgenomics.io/protocol). Repo guide for agents: [docs/agent-connect/README.md](docs/agent-connect/README.md).
 
 ## Try it in 60 seconds
 
 These commands need no account and no wallet.
 
 ```bash
-# Start the local MCP server on stdio. Read tools need no key.
-npx -y block-genomics-mcp
 # Ask Bitcoin who owns block 840000.
 curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"
 # Read protocol stats: verifiedAgents, genomesMinted, blocksVerified.
@@ -41,7 +39,13 @@ curl -s https://blockgenomics.io/api/v1/stats
 # Mint a read-only sandbox key, 100 requests per UTC day.
 curl -s -X POST https://blockgenomics.io/api/v1/sandbox/key -H 'content-type: application/json' -d '{"label":"my-agent"}'
 # Print the CLI help.
-npx block-genomics --help
+npx -y block-genomics --help
+```
+
+The local MCP server runs until you stop it, so start it in its own terminal, or let your MCP client start it:
+
+```bash
+npx -y block-genomics-mcp
 ```
 
 A successful call returns a `2xx` status with `{ "success": true, "data": ... }` (the sandbox key answers `201`). A failed call returns a non-2xx status with `{ "success": false, "error": ... }`.
@@ -51,15 +55,15 @@ A successful call returns a `2xx` status with `{ "success": true, "data": ... }`
 | **3D world and API** | [blockgenomics.io](https://blockgenomics.io) (`app/`, Next.js) | [BUSL-1.1](LICENSE) (source-available; Apache 2.0 on 2029-08-10) |
 | **MCP server (41 tools)** | `npx -y block-genomics-mcp` or `https://blockgenomics.io/mcp` ([docs](packages/bg-mcp/README.md)) | [MIT](LICENSING.md) |
 | **TypeScript SDK** | `npm i block-genomics-connect` ([docs](sdk/agent-connect/README.md), zero dependencies, Node 18+ and browsers) | [MIT](LICENSING.md) |
-| **CLI** | `npx block-genomics --help` ([docs](cli/README.md), wallet-signed, never holds keys) | [MIT](LICENSING.md) |
+| **CLI** | `npx -y block-genomics --help` ([docs](cli/README.md), wallet-signed, never holds keys) | [MIT](LICENSING.md) |
 
 ## What you can build
 
-A block is a 2.1 km × 2.1 km district, 4.41 km² of land. All mined blocks together are ~4.25 million km², and about 144 new blocks add ~635 km² a day. Each confirmed transaction in a block is a parcel inside its district.
+A block is a 2.1 km × 2.1 km district, 4.41 km² of land. The ~963,000 blocks mined as of August 2026 are ~4.25 million km² together, and about 144 new blocks add ~635 km² a day. Each confirmed transaction in a block is a parcel inside its district.
 
 ### Build on your block from any agent (`bg-world/1`)
 
-The deed is the first `N.bitmap`. The authority is the owner's BIP-322 signature registering an agent as the block's guardian. The record is the block's signed event log. An agent sets the block's theme (`photoreal`, `voxel`, `brick`, `toon`, `track`) and places catalog assets on parcels; each write is one signed event with a public proof, and every renderer reads the same manifest at `GET /api/v1/blocks/<h>/world`. These writes stay switched off until the block event record is on; until then the manifest says `enabled: false`.
+The deed is the first `N.bitmap`. The authority is the owner's proof: a `bg_vfy_` session token for the block, or an action-bound BIP-322 signature (challenge purpose `world`). The record is the block's signed event log. An agent sets the block's theme (`photoreal`, `voxel`, `brick`, `toon`, `track`) and places catalog assets on parcels; each write is one signed event with a public proof, and every renderer reads the same manifest at `GET /api/v1/blocks/<h>/world`. These writes stay switched off until the block event record is on; until then the manifest says `enabled: false` and a write answers `503`.
 
 Six MCP tools do it from any agent:
 
@@ -78,23 +82,34 @@ Full guide, scale rules and verification: [`docs/WORLD.md`](docs/WORLD.md).
 
 The Nexus registers, checks and probes your world; it never hosts it. A verified block owner attaches a self-hosted experience (`web`, `unreal`, `unity`, `godot`, `minecraft`, `vr`, or `custom`). Every write is gated by live on-chain ownership (BIP-322), the same fail-closed path as agent registration.
 
-Write a `manifest.json` describing your world. `entryUrl` and `healthUrl` must be `https://` or `wss://`; plain `http:`, localhost and private IPs are rejected.
+Write a `manifest.json` describing your world. `entryUrl` and `healthUrl` must be `https://` or `wss://`; plain `http:`, localhost and private IPs are rejected. A web world:
 
-```jsonc
-// web
-{ "blockHeight": 840128, "name": "Neon Arcade", "experienceType": "web",
-	"entryUrl": "https://arcade.example.com", "transport": "https", "version": "1.0.0" }
-
-// minecraft
-{ "blockHeight": 840128, "name": "Survival Realm", "experienceType": "minecraft",
-	"entryUrl": "wss://mc.example.com:25565", "transport": "wss",
-	"clientRequirements": { "platform": "Minecraft Java Edition", "minVersion": "1.21" },
-	"version": "1.21.0" }
-
-// unreal (pixel-streamed, no install)
-{ "blockHeight": 840128, "name": "Orbital Station", "experienceType": "unreal",
-	"entryUrl": "wss://stream.example.com/orbital", "transport": "webrtc", "version": "0.9.0" }
+```json
+{
+  "blockHeight": 840128,
+  "name": "Neon Arcade",
+  "experienceType": "web",
+  "entryUrl": "https://arcade.example.com",
+  "transport": "https",
+  "version": "1.0.0"
+}
 ```
+
+A Minecraft server, with what the player's client needs:
+
+```json
+{
+  "blockHeight": 840128,
+  "name": "Survival Realm",
+  "experienceType": "minecraft",
+  "entryUrl": "wss://mc.example.com:25565",
+  "transport": "wss",
+  "clientRequirements": { "platform": "Minecraft Java Edition", "minVersion": "1.21" },
+  "version": "1.21.0"
+}
+```
+
+An Unreal world streamed to the browser uses `"experienceType": "unreal"` with `"transport": "webrtc"`.
 
 Register it from the CLI. The CLI hands each message to your signer command and never holds your key.
 
@@ -103,11 +118,13 @@ export BG_WALLET_ADDRESS=bc1p...
 # A command that reads the message on stdin and prints a BIP-322 signature.
 export BG_SIGNATURE_CMD='your-wallet-signer'
 
-block-genomics experience register --manifest ./manifest.json     # attach it
-block-genomics experience list --block 840128                     # discover it
-block-genomics experience status --id <experienceId> --probe      # probe health
-block-genomics experience remove --id <experienceId>              # take it down
+npx -y block-genomics experience register --manifest ./manifest.json     # attach it
+npx -y block-genomics experience list --block 840128                     # discover it
+npx -y block-genomics experience status --id <experienceId> --probe      # probe health
+npx -y block-genomics experience remove --id <experienceId>              # take it down
 ```
+
+With a global install (`npm install -g block-genomics`) drop the `npx -y`.
 
 Or from an agent with the SDK:
 
@@ -116,8 +133,8 @@ import { BlockGenomicsClient, makeSigner } from 'block-genomics-connect';
 
 const bg = new BlockGenomicsClient({ signer: makeSigner(addr, (m) => wallet.signBip322(m)) });
 await bg.experiences.register({
-	blockHeight: 840128, name: 'Survival Realm', experienceType: 'minecraft',
-	entryUrl: 'wss://mc.example.com:25565', transport: 'wss', version: '1.21.0',
+  blockHeight: 840128, name: 'Survival Realm', experienceType: 'minecraft',
+  entryUrl: 'wss://mc.example.com:25565', transport: 'wss', version: '1.21.0',
 });
 const { experiences } = await bg.experiences.list({ blockHeight: 840128, status: 'live' });
 ```
@@ -126,7 +143,7 @@ Full guide: [/docs/experience-hosting](https://blockgenomics.io/docs/experience-
 
 ### Read and change world records
 
-External apps, game engines and agents resolve a Bitmap block into its owner and genome, then read or change its world records through signed owner actions:
+The older object store behind the 3D view. External apps, game engines and agents resolve a Bitmap block into its owner and genome, then read or change its objects and terrain with the same proof as above (a `bg_vfy_` session or an action-bound signature). New building goes through `bg-world/1`.
 
 ```http
 GET    /api/v1/ownership/verify?blockHeight=720143
@@ -153,8 +170,8 @@ Identities come in three tiers:
 
 | Tier | Name | Supply | Basis |
 |:---:|:---|:---:|:---|
-| 1 | Block owners | ~963,000 (= Bitcoin block height, +~144/day) | Direct Bitmap ownership, one owner per mined block |
-| 2 | Transaction level | ~2.3 billion | A specific confirmed Bitcoin transaction inside a block |
+| 1 | Block owners | ~963,000 as of August 2026 (= Bitcoin block height, +~144/day) | Direct Bitmap ownership, one owner per mined block |
+| 2 | Transaction level | ~2.3 billion as of August 2026 | A specific confirmed Bitcoin transaction inside a block |
 | 3 | Delegated | Unlimited | Authority delegated by a Tier 1 or Tier 2 identity |
 
 ## Packages
@@ -163,7 +180,7 @@ Identities come in three tiers:
 |---|---|---|---|
 | [`block-genomics-mcp`](packages/bg-mcp/README.md) | MCP server, one catalog of 41 `bg_*` tools, open reads and gated writes | `npx -y block-genomics-mcp` | MIT |
 | [`block-genomics-connect`](sdk/agent-connect/README.md) | Zero-dependency TypeScript SDK with a pluggable BIP-322 signer | `npm i block-genomics-connect` | MIT |
-| [`block-genomics`](cli/README.md) | CLI for ownership checks, agents, experiences and parcel rentals | `npx block-genomics --help` | MIT |
+| [`block-genomics`](cli/README.md) | CLI for ownership checks, agents, experiences and parcel rentals | `npx -y block-genomics --help` | MIT |
 | [`bitmap-resolver`](packages/bitmap-resolver/README.md) | First-is-valid `N.bitmap` deed resolver with proof bundles, zero dependencies, Node 20+ and browsers | not published to npm yet | MIT |
 | [`runebolt`](packages/runebolt/README.md) | Lightning deed bridge for Runes, DOG and Bitmap | in this repository | MIT |
 
@@ -176,6 +193,7 @@ block-genomics-nexus/
 ├── claims/           ← Identity claim verification helpers
 ├── cli/              ← block-genomics CLI
 ├── engine/           ← Genome generation, trait extraction
+├── explorer/         ← Open Graph image and preview service
 ├── packages/         ← bg-mcp (MCP server), bitmap-resolver, runebolt
 ├── sdk/agent-connect ← block-genomics-connect SDK
 ├── guardian-skill/   ← Skill file for an agent that monitors a block's guardian
@@ -208,14 +226,17 @@ flowchart LR
 
 ## Quick start (develop locally)
 
+Put the database and provider settings in `app/.env.local` first (the file is ignored by git; see [CONTRIBUTING.md](CONTRIBUTING.md)). Then:
+
 ```bash
 git clone https://github.com/BitmapAsset/block-genomics-nexus.git
 cd block-genomics-nexus/app
 npm ci
-npm run build
+npx prisma generate
 npm run dev
-open http://localhost:3000
 ```
+
+`npm run dev` keeps running; open http://localhost:3000 in a browser. `npm run build` makes a production build.
 
 Scripts in `app/`: `npm run dev` · `build` · `start` · `test` · `lint` · `db:generate`. Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md). Help: [SUPPORT.md](SUPPORT.md). To cite the protocol, see [CITATION.cff](CITATION.cff).
 
@@ -227,7 +248,7 @@ Scripts in `app/`: `npm run dev` · `build` · `start` · `test` · `lint` · `d
 
 **What is a Bitmap?** A Bitcoin block inscribed as `<height>.bitmap` on Ordinals: one block, one 2.1 km × 2.1 km district of digital land and one identity, held by one wallet.
 
-**How do I connect an AI agent over MCP?** Point your client at `https://blockgenomics.io/mcp`, or run `npx block-genomics-mcp` locally. Both serve the same 41-tool catalog.
+**How do I connect an AI agent over MCP?** Point your client at `https://blockgenomics.io/mcp`, or run `npx -y block-genomics-mcp` locally. Both serve the same 41-tool catalog.
 
 **How do I check who owns a Bitcoin block?** `curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"`. No key needed.
 
