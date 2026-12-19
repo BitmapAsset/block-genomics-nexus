@@ -26,6 +26,15 @@
  *
  * Every lost event is also counted in-process (`eventStats()`, served by
  * `GET /api/v1/health/events`): per instance, since that process started.
+ *
+ * POST-QUANTUM SIGNATURE (optional, `BG_EVENT_PQ_SIGNING_KEY`). When set, each
+ * event also gets an ML-DSA-65 signature over its body and its Ed25519
+ * attestation, made inside the same transaction before anything is written and
+ * stored in `BlockEventPqSig` in that transaction; it is never made on read.
+ * A set but unusable key, or a missing key after `BG_EVENT_PQ_REQUIRED_FROM`,
+ * publishes nothing (an Ed25519-only event is never the fallback): each such
+ * emit is a counted loss, logged with `console.error`, and the health route
+ * shows the reason. Unset, nothing here touches the new table on write.
  */
 
 import prisma from '@/lib/prisma';
@@ -50,7 +59,14 @@ import {
   type PublicBlockEvent,
   type SummaryFacts,
   type SystemKey,
+  isCanonicalInstant,
+  signEventPq,
+  verifyEventPq,
+  type PqSignature,
+  type PublishedPqOptions,
 } from '@/lib/block-event-core';
+import { decodePqSignature, encodeBase64, parsePqKey, type PqKeyPair, type PqKeyState } from '@/lib/pq-sig';
+import { RETIRED_PQ_KEYS } from '@/lib/bg-event-retired-keys';
 import { stableStringify } from '@/lib/action-message';
 
 /** Namespace for the per-block advisory lock (first int4 key): "BGEV". */
@@ -117,6 +133,13 @@ interface EventCounters {
 const PROCESS_STARTED_AT = Date.now();
 let counters: EventCounters = { emitted: 0, lost: 0, lastLossAt: null, lastLossKind: null, lastLossBlock: null };
 
+/** Post-quantum signing failures (each is also a counted loss above). */
+let pqFailures: { count: number; lastAt: number | null; lastReason: string | null } = { count: 0, lastAt: null, lastReason: null };
+
+function notePqFailure(reason: string): void {
+  pqFailures = { count: pqFailures.count + 1, lastAt: Date.now(), lastReason: reason };
+}
+
 function noteLoss(block: number, kind: string): void {
   counters.lost += 1;
   counters.lastLossAt = Date.now();
@@ -155,6 +178,9 @@ export function __resetBlockEventsState(): void {
   tableMissingUntil = 0;
   cachedKeyRaw = undefined;
   cachedKey = null;
+  cachedPqId = null;
+  cachedPq = { state: 'absent' };
+  pqFailures = { count: 0, lastAt: null, lastReason: null };
   counters = { emitted: 0, lost: 0, lastLossAt: null, lastLossKind: null, lastLossBlock: null };
 }
 
@@ -170,6 +196,118 @@ export function systemKey(): SystemKey | null {
     if (raw && !cachedKey) console.warn('[block-events] BG_EVENT_SIGNING_KEY is set but is not a 32-byte ed25519 seed; no events are published');
   }
   return cachedKey;
+}
+
+// ── Post-quantum signing configuration ──────────────────────────────────────────────
+
+let cachedPqId: string | null = null;
+let cachedPq: PqKeyState = { state: 'absent' };
+
+const blank = (v: string | undefined) => v === undefined || v.trim() === '';
+
+/** Either post-quantum variable is set (to anything): the feature is no longer simply off. */
+export function pqConfigured(): boolean {
+  return !blank(process.env.BG_EVENT_PQ_SIGNING_KEY) || !blank(process.env.BG_EVENT_PQ_REQUIRED_FROM);
+}
+
+/** `BG_EVENT_PQ_SIGNING_KEY` parsed against the Ed25519 seed, cached per raw value of both. */
+function pqKeyState(): PqKeyState {
+  const raw = process.env.BG_EVENT_PQ_SIGNING_KEY;
+  const edRaw = process.env.BG_EVENT_SIGNING_KEY;
+  const id = `${raw ?? ''}\u0000${edRaw ?? ''}`;
+  if (id !== cachedPqId) {
+    cachedPqId = id;
+    cachedPq = parsePqKey(raw, systemKey()?.seed ?? null);
+  }
+  return cachedPq;
+}
+
+export type PqSigning =
+  | { mode: 'off'; requiredFrom: string | null }
+  | { mode: 'on'; key: PqKeyPair; requiredFrom: string | null }
+  | { mode: 'error'; reason: string; requiredFrom: string | null };
+
+/**
+ * What an emit must do about the post-quantum signature right now. `error`
+ * means: publish nothing. Reasons name the variable, never its value.
+ */
+export function pqSigning(now: number = Date.now()): PqSigning {
+  const reqRaw = process.env.BG_EVENT_PQ_REQUIRED_FROM;
+  let requiredFrom: string | null = null;
+  if (!blank(reqRaw)) {
+    const v = (reqRaw as string).trim();
+    if (!isCanonicalInstant(v)) {
+      return { mode: 'error', reason: 'BG_EVENT_PQ_REQUIRED_FROM is not an ISO-8601 UTC instant like 2027-06-01T00:00:00.000Z', requiredFrom: null };
+    }
+    requiredFrom = v;
+  }
+  const st = pqKeyState();
+  if (st.state === 'ready') return { mode: 'on', key: st.key, requiredFrom };
+  if (st.state === 'invalid') return { mode: 'error', reason: `BG_EVENT_PQ_SIGNING_KEY is set but unusable: ${st.reason}`, requiredFrom };
+  if (requiredFrom !== null && now >= Date.parse(requiredFrom)) {
+    return { mode: 'error', reason: 'BG_EVENT_PQ_SIGNING_KEY is not set and BG_EVENT_PQ_REQUIRED_FROM has passed', requiredFrom };
+  }
+  return { mode: 'off', requiredFrom };
+}
+
+/**
+ * The post-quantum part of the keys file, or undefined when there is nothing
+ * to publish (then the file is exactly what it was before ML-DSA-65). Retired
+ * post-quantum keys stay listed even after the variable is unset.
+ */
+export function pqPublishOptions(): PublishedPqOptions | undefined {
+  if (!pqConfigured() && RETIRED_PQ_KEYS.length === 0) return undefined;
+  // The key and the cutover are read independently: a typo in
+  // BG_EVENT_PQ_REQUIRED_FROM must not take a valid live key off the file
+  // (that would orphan every proof it already signed). Public half only.
+  const st = pqKeyState();
+  const reqRaw = (process.env.BG_EVENT_PQ_REQUIRED_FROM ?? '').trim();
+  return {
+    key: st.state === 'ready' ? { kid: st.key.kid, publicKey: Uint8Array.from(st.key.publicKey) } : null,
+    retired: RETIRED_PQ_KEYS,
+    requiredFrom: isCanonicalInstant(reqRaw) ? reqRaw : null,
+  };
+}
+
+/**
+ * Proof reads look in BlockEventPqSig only once post-quantum signing has ever
+ * been configured here (a variable set, or a retired ML-DSA-65 key listed).
+ * Before that no event can have a row, and the table may not exist yet.
+ */
+function pqEverConfigured(): boolean {
+  return pqConfigured() || RETIRED_PQ_KEYS.length > 0;
+}
+
+/** For the health route: null while neither variable is set. Carries no key material. */
+export function pqStatus(): null | {
+  signing: 'on' | 'off' | 'error';
+  kid: string | null;
+  requiredFrom: string | null;
+  error: string | null;
+  failures: number;
+  lastFailureAt: string | null;
+  lastFailure: string | null;
+} {
+  if (!pqConfigured()) return null;
+  const s = pqSigning();
+  return {
+    signing: s.mode,
+    kid: s.mode === 'on' ? s.key.kid : null,
+    requiredFrom: s.requiredFrom,
+    error: s.mode === 'error' ? s.reason : null,
+    failures: pqFailures.count,
+    lastFailureAt: pqFailures.lastAt === null ? null : new Date(pqFailures.lastAt).toISOString(),
+    lastFailure: pqFailures.lastReason,
+  };
+}
+
+/** Prisma P2021 / Postgres 42P01 for the post-quantum signature table. */
+function isPqTableMissingError(err: unknown): boolean {
+  const e = err as { code?: string; meta?: { code?: string; table?: string }; message?: string } | null;
+  if (!e) return false;
+  const names = (typeof e.message === 'string' && e.message.includes('BlockEventPqSig')) ||
+    (typeof e.meta?.table === 'string' && e.meta.table.includes('BlockEventPqSig'));
+  return names && (e.code === 'P2021' || e.code === '42P01' || e.meta?.code === '42P01' || /does not exist/i.test(e.message ?? ''));
 }
 
 // ── Privacy (spec §5.6) ──────────────────────────────────────────────────
@@ -346,6 +484,20 @@ export async function emitBlockEvent(input: EmitInput, db: Db = prisma): Promise
       noteLoss(input.block, input.kind);
       return null;
     }
+    // A post-quantum key that is set but unusable (or missing after the
+    // cutover) publishes nothing: never an Ed25519-only event instead.
+    const pq = pqSigning();
+    if (pq.mode === 'error') {
+      noteLoss(input.block, input.kind);
+      notePqFailure(pq.reason);
+      console.error('[block-events] post-quantum signing unavailable; event not published', {
+        block: input.block,
+        kind: input.kind,
+        reason: pq.reason,
+        lost: counters.lost,
+      });
+      return null;
+    }
 
     let signer: EventSigner;
     let proofMessage: string;
@@ -381,6 +533,12 @@ export async function emitBlockEvent(input: EmitInput, db: Db = prisma): Promise
         const seq = head ? head.seq + 1 : 1;
         const prev = head ? head.hash : GENESIS_PREV;
         const ts = new Date();
+        // The config was read before the lock; the event's time is only known
+        // now. An emit that crosses the cutover without a key must not commit
+        // an event every verifier would refuse.
+        if (pq.mode !== 'on' && pq.requiredFrom !== null && ts.getTime() >= Date.parse(pq.requiredFrom)) {
+          throw new Error('post-quantum signature required from the cutover and no key is set');
+        }
         const id = ulid(ts.getTime());
         const hashed = { id, block: input.block, seq, kind: input.kind, actor, signer, summary, payloadHash, prev, ts: ts.toISOString() };
         const hash = eventHash(hashed);
@@ -388,7 +546,21 @@ export async function emitBlockEvent(input: EmitInput, db: Db = prisma): Promise
         if (new TextEncoder().encode(stableStringify(body)).length > EVENT_MAX_BYTES) {
           throw new Error('event exceeds 2 KB');
         }
-        return tx.blockEvent.create({
+        // Both signatures exist before anything is written; any failure throws
+        // and rolls the whole transaction back (no row, no half-signed event).
+        const attestation = signEd25519(key.seed, hash);
+        let pqSig: PqSignature | null = null;
+        if (pq.mode === 'on') {
+          const att = { kid: key.kid, signature: attestation };
+          try {
+            pqSig = signEventPq(pq.key, hashed, att);
+          } catch (e) {
+            // The library's message names sizes, never key bytes; keep only the error class.
+            throw new Error(`post-quantum signing failed (${e instanceof Error ? e.name : 'unknown'})`);
+          }
+          if (!verifyEventPq(pq.key.publicKey, hashed, att, pqSig)) throw new Error('post-quantum signature failed its own check');
+        }
+        const created = await tx.blockEvent.create({
           data: {
             id,
             block: input.block,
@@ -407,10 +579,16 @@ export async function emitBlockEvent(input: EmitInput, db: Db = prisma): Promise
             ts,
             proofMessage,
             proofSignature,
-            attestation: signEd25519(key.seed, hash),
+            attestation,
             attestationKid: key.kid,
           },
         });
+        if (pqSig) {
+          await tx.blockEventPqSig.create({
+            data: { eventId: id, alg: pqSig.alg, kid: pqSig.kid, sig: Buffer.from(decodePqSignature(pqSig.sig) as Uint8Array) },
+          });
+        }
+        return created;
       },
       { maxWait: TX_BUDGET_MS, timeout: TX_BUDGET_MS },
     );
@@ -418,6 +596,13 @@ export async function emitBlockEvent(input: EmitInput, db: Db = prisma): Promise
     return (row ?? null) as StoredBlockEvent | null;
   } catch (err) {
     noteLoss(input.block, input.kind);
+    if (isPqTableMissingError(err)) {
+      // Not the events table: no back-off for every event, but loud.
+      notePqFailure('BlockEventPqSig table is missing (migration not applied)');
+      console.error('[block-events] post-quantum signature table missing; event not published', { block: input.block, kind: input.kind, lost: counters.lost });
+      return null;
+    }
+    if (err instanceof Error && err.message.startsWith('post-quantum')) notePqFailure(err.message);
     if (isTableMissingError(err)) {
       noteTableMissing();
       return null;
@@ -529,7 +714,7 @@ export async function getEventProof(block: number, id: string, db: Db = prisma):
   try {
     const r: StoredBlockEvent | null = await db.blockEvent.findUnique({ where: { id } });
     if (!r || r.block !== block) return null;
-    return {
+    const proof: EventProof = {
       format: BG_EVENT_FORMAT,
       event: publicEvent(r),
       scheme: r.signerScheme as EventProof['scheme'],
@@ -539,13 +724,37 @@ export async function getEventProof(block: number, id: string, db: Db = prisma):
       payloadHash: r.payloadHash,
       attestation: r.attestation && r.attestationKid ? { kid: r.attestationKid, signature: r.attestation } : null,
     };
+    const pqSig = await storedPqSig(db, r.id);
+    if (pqSig) proof.pqSig = pqSig;
+    return proof;
   } catch (err) {
+    // The signature table missing while post-quantum is configured: a 503 for
+    // this proof, not the events-table back-off for everything.
+    if (isPqTableMissingError(err)) throw err;
     if (isTableMissingError(err)) {
       noteTableMissing();
       return 'disabled';
     }
     throw err;
   }
+}
+
+/**
+ * The stored post-quantum signature of one event, exactly as written at
+ * emission (never made here). null when the event has none, when the table
+ * does not exist yet (migration not applied: then no event can have one), or
+ * when the client has no such model. Any other read error throws, so a
+ * transient failure is a 503 and never an immutable proof without `pqSig`.
+ */
+async function storedPqSig(db: Db, eventId: string): Promise<PqSignature | null> {
+  if (!pqEverConfigured()) return null;
+  // From here on a missing model or table is an error (a 503), never a proof
+  // quietly served without its signature.
+  const model = db?.blockEventPqSig;
+  if (!model) throw new Error('post-quantum signature store unavailable (client has no BlockEventPqSig model)');
+  const row: { alg: string; kid: string; sig: Uint8Array } | null = await model.findUnique({ where: { eventId } });
+  if (!row) return null;
+  return { alg: row.alg as PqSignature['alg'], kid: row.kid, sig: encodeBase64(Uint8Array.from(row.sig)) };
 }
 
 // ── Emitter helpers used by the routes ───────────────────────────────────

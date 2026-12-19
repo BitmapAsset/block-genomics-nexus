@@ -158,6 +158,53 @@ exposed, whoever holds it could still attest an event dated before
 `retiredAt`, so leave that key out of the list instead: earlier proofs then
 stop verifying, which is the honest answer, and the release note says why.
 
+### Second event signature (ML-DSA-65)
+
+An event can carry a second signature next to the Ed25519 attestation:
+ML-DSA-65 (NIST FIPS 204), so that forging an event needs both schemes
+broken. It is a sibling field on the proof, never on the public event:
+
+```json
+"pqSig": { "alg": "ML-DSA-65", "kid": "bg-pq-<16 hex>", "sig": "<base64, 3,309 bytes>" }
+```
+
+It signs the canonical JSON (sorted keys, UTF-8) of
+`{ "attestation": { "kid", "signature" }, "event": <the hashed event body> }`
+with the ML-DSA context string `bg-event/1:pq-attest/1` (pure ML-DSA, never
+the pre-hash variant). Binding the attestation ties the two signatures
+together. A verifier checks it as strict AND: when `pqSig` is present, the
+Ed25519 checks AND `pqSig` must all pass, and a present but malformed `pqSig`
+fails. When the keys file names `pqRequiredFrom` (ISO-8601 UTC), an event dated
+at or after it without `pqSig` fails; an unparseable cutover fails closed.
+The public key is listed in `/.well-known/bg-event-keys.json` with
+`"alg": "ML-DSA-65"` after the Ed25519 keys. The signature is made when the
+event is written, in the same transaction, and stored in `BlockEventPqSig`;
+nothing is ever signed on read.
+
+Turning it on, in this order:
+
+1. **Apply the migration** `20261219120000_add_block_event_pq_sig` (one new
+   append-only table, nothing existing changes) exactly as in step 1 above.
+   With the key unset the app never needs it; with the key set and no table,
+   every event is refused (counted in `/api/v1/health/events`).
+2. **Set `BG_EVENT_PQ_SIGNING_KEY`** in Production: a 32-byte seed, 64 hex
+   characters or 44 base64 characters, generated locally
+   (`openssl rand -hex 32`), different from `BG_EVENT_SIGNING_KEY`, kept in
+   your password manager, never committed. Redeploy, then check
+   `curl -s https://blockgenomics.io/.well-known/bg-event-keys.json | jq '.keys | map(.alg)'`
+   → `["ed25519", "ML-DSA-65"]` and `/api/v1/health/events` → `pq.signing: "on"`.
+   A set but unusable value (wrong length, equal to the Ed25519 seed) is not
+   "off": no event is published until it is fixed, each refused event counts
+   in `lost`, and `pq.signing` reads `error` with the reason.
+3. **Later, publish the cutover**: once every instance has run with the key
+   for longer than the keys file's cache (5 minutes), set
+   `BG_EVENT_PQ_REQUIRED_FROM` to a future instant in the exact
+   `toISOString` form (`2027-06-01T00:00:00.000Z`) and redeploy. From that
+   instant the server refuses to write an event without the second signature.
+
+Rotating `BG_EVENT_PQ_SIGNING_KEY` works like the Ed25519 rotation above, with
+the retired entry going to `RETIRED_PQ_KEYS` in the same file.
+
 ## Post-deploy smoke
 
 `post-deploy-smoke.yml` runs when the Vercel environment **Production – app**

@@ -179,7 +179,9 @@ Every placement carries `proof.url`. `GET` it and check it offline with
 1. **The event** is in the block's chain: `hash` recomputes, `prev` matches the event before it
    (`GET /api/v1/blocks/<h>/events`).
 2. **The signature**: `ed25519` (a session-token write, signed by the published system key) or
-   `bip322` (the owner's wallet signed the write itself).
+   `bip322` (the owner's wallet signed the write itself). If the proof carries `pqSig` (a second,
+   ML-DSA-65 signature next to the system attestation), it must verify too; after the keys file's
+   `pqRequiredFrom` it must be there (docs/RUNBOOK-CICD.md, "Second event signature").
 3. **The placement is what was signed.**
    - `ed25519`: the proof's `message` is the canonical payload itself, so the placement's
      fields are in it word for word.

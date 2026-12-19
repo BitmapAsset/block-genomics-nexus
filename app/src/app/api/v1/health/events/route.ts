@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { success } from '@/lib/api-helpers';
 import { enforceRateLimit } from '@/lib/api-rate-limit';
-import { eventStats } from '@/lib/block-events';
+import { eventStats, pqStatus } from '@/lib/block-events';
 
 /**
  * GET /api/v1/health/events
@@ -15,6 +15,11 @@ import { eventStats } from '@/lib/block-events';
  * instance keeps its own and a cold start begins at zero, so read them as a
  * sample, not a fleet total. Read-only, touches no database, never cached,
  * carries no secrets.
+ *
+ * `pq` appears once either post-quantum variable is set: `signing` (`on`,
+ * `off`, or `error` = events are NOT being published, see `error`), the
+ * ML-DSA-65 key id, the published cutover, and how many emits this instance
+ * lost to post-quantum signing. Never any key material.
  */
 export const dynamic = 'force-dynamic';
 
@@ -25,8 +30,10 @@ export async function GET(req: NextRequest) {
   if (rl.response) return rl.response;
 
   const s = eventStats();
+  const pq = pqStatus();
   return success(
     {
+      ...(pq ? { pq } : {}),
       enabled: s.enabled,
       emitted: s.emitted,
       lost: s.lost,

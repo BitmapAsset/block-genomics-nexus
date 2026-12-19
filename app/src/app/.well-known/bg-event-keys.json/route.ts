@@ -15,15 +15,23 @@
  * first fetch after `BG_EVENT_SIGNING_KEY` is set must not keep serving the
  * empty list for long. Still, set the key BEFORE anything fetches this file
  * (docs/RUNBOOK-CICD.md, "Turning on the Living Block event spine").
+ *
+ * Post-quantum: with `BG_EVENT_PQ_SIGNING_KEY` set, the ML-DSA-65 public key
+ * (`alg: "ML-DSA-65"`, `bg-pq-` id) follows the Ed25519 ones, retired
+ * ML-DSA-65 keys stay listed, and `BG_EVENT_PQ_REQUIRED_FROM` is published as
+ * `pqRequiredFrom`. With neither variable set (and no retired ML-DSA-65 key)
+ * the file is exactly what it was before.
  */
 
 import { publishedKeys } from '@/lib/block-event-core';
-import { systemKey } from '@/lib/block-events';
+import { RETIRED_SYSTEM_KEYS } from '@/lib/bg-event-retired-keys';
+import { pqPublishOptions, systemKey } from '@/lib/block-events';
 
 export const dynamic = 'force-dynamic';
 
 export function GET() {
-  return Response.json(publishedKeys(systemKey()), {
+  const pq = pqPublishOptions();
+  return Response.json(pq ? publishedKeys(systemKey(), RETIRED_SYSTEM_KEYS, pq) : publishedKeys(systemKey()), {
     headers: {
       'Cache-Control': 'public, max-age=300, s-maxage=300, stale-while-revalidate=60',
       'Access-Control-Allow-Origin': '*',

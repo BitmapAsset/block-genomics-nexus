@@ -866,7 +866,18 @@ model BlockEvent {
   proofSignature String? // BIP-322 (base64) or ed25519 (base64); null when unsigned
   attestation    String? // ed25519 signature by the system key over `hash`
   attestationKid String?
+  pqSig          BlockEventPqSig? // relation only: no column on this table
 
   @@unique([block, seq])
   @@index([block, ts])
+}
+
+// The ML-DSA-65 signature next to an event's ed25519 attestation (bg-event/1
+// `pqSig`). Written in the emit transaction, never on read; append-only.
+model BlockEventPqSig {
+  eventId String     @id
+  alg     String // "ML-DSA-65"
+  kid     String // bg-pq-<16 hex>
+  sig     Bytes // 3,309 bytes
+  event   BlockEvent @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 }

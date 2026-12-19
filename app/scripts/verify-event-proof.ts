@@ -12,6 +12,10 @@
  *   #    the signed message names the event's block and kind, the event hash,
  *   #    and the system attestation over the event hash under a pinned key.
  *   #    OK only when all of them pass; a missing attestation is a FAIL.
+ *   #    A proof with `pqSig` (ML-DSA-65) also needs that to verify (strict
+ *   #    AND); once the keys file names a `pqRequiredFrom`, an event dated at
+ *   #    or after it without `pqSig` is a FAIL. `--pq-required-from <ISO>`
+ *   #    pins that cutover yourself.
  *   npx tsx scripts/verify-event-proof.ts proof.json --keys keys.json
  *
  *   # 3. Check a chain window: seq has no gaps, each `prev` is the previous
@@ -47,7 +51,7 @@ function flag(argv: string[], name: string): string | undefined {
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
-const USAGE = 'usage: verify-event-proof.ts <proof.json> [--keys keys.json] | --chain <events.json> [--from-seq N --from-prev sha256:…]';
+const USAGE = 'usage: verify-event-proof.ts <proof.json> [--keys keys.json] [--pq-required-from ISO] | --chain <events.json> [--from-seq N --from-prev sha256:…]';
 
 /** The whole CLI as a function, so tests run it without spawning a process. */
 export function run(argv: string[]): CliResult {
@@ -76,8 +80,11 @@ export function run(argv: string[]): CliResult {
     }
     const proof = readJson(proofPath) as EventProof;
     const keysPath = flag(argv, '--keys');
-    const keys = keysPath ? ((readJson(keysPath) as { keys?: PublishedKey[] }).keys ?? []) : [];
-    const res = verifyEventProof(proof, keys);
+    // The whole keys file, so its `pqRequiredFrom` (if any) counts too.
+    const doc = keysPath ? (readJson(keysPath) as { keys?: PublishedKey[]; pqRequiredFrom?: string }) : {};
+    const keysDoc = { format: 'bg-event-keys/1', keys: doc.keys ?? [], ...(doc.pqRequiredFrom !== undefined ? { pqRequiredFrom: doc.pqRequiredFrom } : {}) };
+    const pinned = flag(argv, '--pq-required-from');
+    const res = verifyEventProof(proof, keysDoc, pinned !== undefined ? { pqRequiredFrom: pinned } : {});
     for (const [name, v] of Object.entries(res.checks)) lines.push(`  ${v ? 'ok  ' : 'FAIL'} ${name}`);
     lines.unshift(
       `${res.ok ? 'OK authenticated' : 'FAIL not authenticated'} ${proof.event?.kind ?? '?'} block ${proof.event?.block ?? '?'} seq ${proof.event?.seq ?? '?'} (${proof.scheme}${proof.address ? ' ' + proof.address : ''})`,
