@@ -23,3 +23,11 @@ export interface RetiredSystemKey {
 
 /** Empty today: the system key has never been set on production. */
 export const RETIRED_SYSTEM_KEYS: readonly RetiredSystemKey[] = [];
+
+/**
+ * Retired post-quantum (ML-DSA-65) event keys, same shape: `kid` is
+ * `bg-pq-` + 16 hex and `publicKey` is the base64 1,952-byte key, both as the
+ * keys file served them. Rotating `BG_EVENT_PQ_SIGNING_KEY` follows the same
+ * rule as the Ed25519 key. Empty today: post-quantum signing has never been on.
+ */
+export const RETIRED_PQ_KEYS: readonly RetiredSystemKey[] = [];

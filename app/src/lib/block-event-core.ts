@@ -43,6 +43,17 @@ import { sha256 } from '@noble/hashes/sha256';
 import { parseActionMessage, stableStringify } from './action-message';
 import { verifyBip322 } from './bip322';
 import { RETIRED_SYSTEM_KEYS, type RetiredSystemKey } from './bg-event-retired-keys';
+import {
+  BG_EVENT_PQ_CONTEXT,
+  ML_DSA_65_ALG,
+  decodePqPublicKey,
+  decodePqSignature,
+  encodeBase64,
+  pqKeyId,
+  signPq,
+  verifyPq,
+  type PqKeyPair,
+} from './pq-sig';
 
 export const BG_EVENT_FORMAT = 'bg-event/1';
 export const BG_EVENT_PAYLOAD_FORMAT = 'bg-event-payload/1';
@@ -316,28 +327,112 @@ export function verifyEd25519(publicKey: Uint8Array, message: string, signatureB
 
 export interface PublishedKey {
   kid: string;
-  alg: 'ed25519';
-  publicKey: string; // base64, 32 bytes
+  /** `ed25519` (32-byte key, `bg-sys-` id) or `ML-DSA-65` (1,952-byte key, `bg-pq-` id). */
+  alg: 'ed25519' | typeof ML_DSA_65_ALG;
+  publicKey: string; // base64
   use: string;
   /** Set on a retired key: it verifies only events dated before this instant (ISO-8601). */
   retiredAt?: string;
+}
+
+/** The post-quantum part of the keys file. Omitted entirely while the feature is off. */
+export interface PublishedPqOptions {
+  /** The current ML-DSA-65 key (public half is published), or null. */
+  key?: Pick<PqKeyPair, 'kid' | 'publicKey'> | null;
+  /** Retired ML-DSA-65 keys: `{ kid, publicKey (base64, 1,952 bytes), retiredAt }`. */
+  retired?: readonly RetiredSystemKey[];
+  /** ISO-8601 UTC instant from which every event must carry `pqSig`. */
+  requiredFrom?: string | null;
+}
+
+export interface PublishedKeysDocument {
+  format: string;
+  keys: PublishedKey[];
+  /** Present once a cutover is published: events dated at or after it need `pqSig`. */
+  pqRequiredFrom?: string;
 }
 
 /**
  * The keys file: the current system key (if any) plus every retired one with
  * its `retiredAt`, so a rotation never orphans an earlier attestation.
  * Public keys only.
+ *
+ * With `pq` (post-quantum signing configured) the ML-DSA-65 keys follow the
+ * Ed25519 ones, and `pqRequiredFrom` is added when a cutover is set. Without
+ * `pq` the document is exactly what it was before ML-DSA-65 existed.
  */
 export function publishedKeys(
   key: SystemKey | null,
   retired: readonly RetiredSystemKey[] = RETIRED_SYSTEM_KEYS,
-): { format: string; keys: PublishedKey[] } {
+  pq?: PublishedPqOptions,
+): PublishedKeysDocument {
   const use = 'bg-event/1 system signatures and event attestations';
   const current: PublishedKey[] = key ? [{ kid: key.kid, alg: 'ed25519', publicKey: toBase64(key.publicKey), use }] : [];
   const old: PublishedKey[] = retired
     .filter((r) => !key || r.kid !== key.kid)
     .map((r) => ({ kid: r.kid, alg: 'ed25519', publicKey: r.publicKey, use, retiredAt: r.retiredAt }));
-  return { format: BG_EVENT_KEYS_FORMAT, keys: [...current, ...old] };
+  if (!pq) return { format: BG_EVENT_KEYS_FORMAT, keys: [...current, ...old] };
+
+  const pqUse = 'bg-event/1 post-quantum event attestations';
+  const pqKey = pq.key ?? null;
+  const pqCurrent: PublishedKey[] = pqKey ? [{ kid: pqKey.kid, alg: ML_DSA_65_ALG, publicKey: encodeBase64(pqKey.publicKey), use: pqUse }] : [];
+  const pqOld: PublishedKey[] = (pq.retired ?? [])
+    .filter((r) => !pqKey || r.kid !== pqKey.kid)
+    .map((r) => ({ kid: r.kid, alg: ML_DSA_65_ALG, publicKey: r.publicKey, use: pqUse, retiredAt: r.retiredAt }));
+  const doc: PublishedKeysDocument = { format: BG_EVENT_KEYS_FORMAT, keys: [...current, ...old, ...pqCurrent, ...pqOld] };
+  if (pq.requiredFrom) {
+    if (!isCanonicalInstant(pq.requiredFrom)) throw new RangeError('pqRequiredFrom must be an ISO-8601 UTC instant (toISOString form)');
+    doc.pqRequiredFrom = pq.requiredFrom;
+  }
+  return doc;
+}
+
+/** True for exactly the `Date.prototype.toISOString()` form, e.g. `2027-06-01T00:00:00.000Z`. */
+export function isCanonicalInstant(s: unknown): s is string {
+  if (typeof s !== 'string') return false;
+  const t = Date.parse(s);
+  return Number.isFinite(t) && new Date(t).toISOString() === s;
+}
+
+// ── Post-quantum attestation (ML-DSA-65, FIPS 204) ───────────────────────
+
+/** The Ed25519 attestation a proof carries: the system key's signature over the event hash. */
+export interface EventAttestation {
+  kid: string;
+  signature: string;
+}
+
+/** The second, post-quantum signature on a proof. Never part of the public event. */
+export interface PqSignature {
+  alg: typeof ML_DSA_65_ALG;
+  /** `bg-pq-` + 16 hex: the ML-DSA-65 key in the keys file. */
+  kid: string;
+  /** base64 of the 3,309-byte ML-DSA-65 signature. */
+  sig: string;
+}
+
+/**
+ * The bytes `pqSig` signs: canonical JSON of the closed event body and the
+ * Ed25519 attestation (key id and signature), UTF-8. Binding the body stops a
+ * transplant to another event; binding the attestation ties the two
+ * signatures together, so neither can be swapped on its own.
+ */
+export function pqAttestationBytes(e: HashedEvent, attestation: EventAttestation): Uint8Array {
+  return utf8.encode(stableStringify({ attestation: { kid: attestation.kid, signature: attestation.signature }, event: hashedBody(e) }));
+}
+
+/** Sign `pqSig` for an event that already has its Ed25519 attestation. Throws on any failure. */
+export function signEventPq(key: Pick<PqKeyPair, 'kid' | 'secretKey'>, e: HashedEvent, attestation: EventAttestation): PqSignature {
+  const sig = signPq(key.secretKey, pqAttestationBytes(e, attestation), BG_EVENT_PQ_CONTEXT);
+  return { alg: ML_DSA_65_ALG, kid: key.kid, sig: encodeBase64(sig) };
+}
+
+/** Check `pqSig` under a decoded ML-DSA-65 public key. Never throws. */
+export function verifyEventPq(publicKey: Uint8Array, e: HashedEvent, attestation: EventAttestation, pqSig: PqSignature): boolean {
+  if (pqSig.alg !== ML_DSA_65_ALG) return false;
+  const sig = decodePqSignature(pqSig.sig);
+  if (!sig) return false;
+  return verifyPq(publicKey, pqAttestationBytes(e, attestation), sig, BG_EVENT_PQ_CONTEXT);
 }
 
 // ── Proof verification (the offline check) ───────────────────────────────
@@ -351,6 +446,16 @@ export interface EventProof {
   signature: string | null;
   payloadHash: string;
   attestation: { kid: string; signature: string } | null;
+  /** The ML-DSA-65 signature next to the attestation; absent on events signed without it. */
+  pqSig?: PqSignature;
+}
+
+export interface VerifyEventProofOptions {
+  /**
+   * A cutover the verifier pins itself (ISO-8601 UTC); overrides the keys
+   * document's `pqRequiredFrom`.
+   */
+  pqRequiredFrom?: string;
 }
 
 export interface ProofCheck {
@@ -409,11 +514,30 @@ export function systemMessageBindsEvent(message: string, block: number, kind: st
  *   - a system attestation over the full event hash verifies under a key in
  *     `keys`. A missing attestation fails ('attestation missing').
  *
- * `keys` is the content of `/.well-known/bg-event-keys.json`, fetched once and
- * pinned by the verifier; it may list previously published keys (rotation). A
- * key with `retiredAt` counts only for an event dated strictly before it.
+ *
+ * And the post-quantum signature, strict AND (both must hold, never either):
+ *
+ *   - when the proof carries `pqSig` (any value, even a malformed one), it must
+ *     verify under an `ML-DSA-65` key in `keys` over `pqAttestationBytes` with
+ *     the context `bg-event/1:pq-attest/1`;
+ *   - when a cutover is known (`pqRequiredFrom` of the keys document, or the
+ *     verifier's own option) and the event is dated at or after it, a missing
+ *     `pqSig` fails ('pqSig required after cutover'). An unparseable cutover or
+ *     event time fails closed.
+ *
+ * `keys` is the content of `/.well-known/bg-event-keys.json` (the whole
+ * document or its `keys` list), fetched once and pinned by the verifier; it may
+ * list previously published keys (rotation). A key with `retiredAt` counts only
+ * for an event dated strictly before it.
  */
-export function verifyEventProof(proof: EventProof, keys: PublishedKey[] = []): ProofCheck {
+export function verifyEventProof(
+  proof: EventProof,
+  keysOrDoc: PublishedKey[] | PublishedKeysDocument = [],
+  options: VerifyEventProofOptions = {},
+): ProofCheck {
+  const keys: PublishedKey[] = Array.isArray(keysOrDoc) ? keysOrDoc : Array.isArray(keysOrDoc?.keys) ? keysOrDoc.keys : [];
+  const docCutover = Array.isArray(keysOrDoc) ? undefined : keysOrDoc?.pqRequiredFrom;
+  const cutover = options.pqRequiredFrom !== undefined ? options.pqRequiredFrom : docCutover;
   const checks: Record<string, boolean> = {};
   const e = proof.event;
   const eventAt = Date.parse(e.ts);
@@ -454,6 +578,44 @@ export function verifyEventProof(proof: EventProof, keys: PublishedKey[] = []): 
     checks.attestation = false;
   }
 
+  // Post-quantum signature. `checks.pqSig` exists only when the proof carries
+  // the field or a cutover requires it, so a classical-only proof checked
+  // without a cutover reports exactly the checks it always did.
+  const pqKeyFor = (kid: string): Uint8Array | null => {
+    const k = keys.find((x) => x.kid === kid && x.alg === ML_DSA_65_ALG);
+    if (!k) return null;
+    if (k.retiredAt !== undefined) {
+      const retiredAt = Date.parse(k.retiredAt);
+      if (!Number.isFinite(retiredAt) || !Number.isFinite(eventAt) || eventAt >= retiredAt) return null;
+    }
+    const pub = decodePqPublicKey(k.publicKey);
+    return pub && pqKeyId(pub) === kid ? pub : null;
+  };
+  const hasPq = Object.prototype.hasOwnProperty.call(proof, 'pqSig') && proof.pqSig !== undefined;
+  let cutoverInvalid = false;
+  let pqRequired = false;
+  if (cutover !== undefined && cutover !== null) {
+    const at = Date.parse(cutover);
+    if (typeof cutover !== 'string' || !Number.isFinite(at) || !Number.isFinite(eventAt)) cutoverInvalid = true;
+    else pqRequired = eventAt >= at;
+  }
+  if (hasPq) {
+    const p = proof.pqSig as unknown;
+    const shaped =
+      !!p && typeof p === 'object' &&
+      (p as PqSignature).alg === ML_DSA_65_ALG &&
+      typeof (p as PqSignature).kid === 'string' &&
+      typeof (p as PqSignature).sig === 'string';
+    const att = proof.attestation;
+    const pub = shaped ? pqKeyFor((p as PqSignature).kid) : null;
+    checks.pqSig =
+      !cutoverInvalid && shaped && !!pub && !!att &&
+      typeof att.kid === 'string' && typeof att.signature === 'string' &&
+      verifyEventPq(pub, e, att, p as PqSignature);
+  } else if (pqRequired || cutoverInvalid) {
+    checks.pqSig = false;
+  }
+
   const integrity = checks.payloadHash && checks.eventHash;
   const failed = Object.entries(checks).find(([, v]) => !v);
   if (!failed) return { ok: true, authenticated: true, integrity, checks };
@@ -461,7 +623,11 @@ export function verifyEventProof(proof: EventProof, keys: PublishedKey[] = []): 
     ? `scheme '${scheme}' is not verifiable`
     : !proof.attestation
       ? 'attestation missing'
-      : `${failed[0]} failed`;
+      : failed[0] === 'pqSig' && cutoverInvalid
+        ? 'invalid pqRequiredFrom or event timestamp'
+        : failed[0] === 'pqSig' && !hasPq
+          ? 'pqSig required after cutover'
+          : `${failed[0]} failed`;
   return { ok: false, authenticated: false, integrity, checks, reason };
 }
 
