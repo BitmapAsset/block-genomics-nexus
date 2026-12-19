@@ -54,7 +54,7 @@ Two clarifications written into the license itself:
 Need something outside these terms? Commercial licenses are available:
 **bitmapholdings@gmail.com**
 
-## The 3-year clock
+## When it becomes Apache 2.0
 
 Every version of the Licensed Work converts to the **Apache License, Version 2.0**
 on its **Change Date: 2029-08-10** — or four years after that version was first
@@ -77,17 +77,20 @@ matter what happens to Block Genomics.
 | [`packages/bg-mcp/`](packages/bg-mcp) | MCP server for AI agents | [`block-genomics-mcp`](https://www.npmjs.com/package/block-genomics-mcp) |
 | [`cli/`](cli) | Command-line interface | [`block-genomics`](https://www.npmjs.com/package/block-genomics) |
 | [`packages/runebolt/`](packages/runebolt) | RuneBolt — Runes-over-Lightning bridge (wallet software, not a service) | — |
+| [`packages/bitmap-resolver/`](packages/bitmap-resolver) | First-is-valid `N.bitmap` deed resolver with proof bundles | not published yet |
 | [`examples/reference-agent/`](examples/reference-agent) | Reference agent example | — |
 
 Each directory carries its own `LICENSE` file. `app/src/content/nexus-protocol-v1.md`
 is a build-time mirror of the canonical spec and is MIT as well.
+
+GitHub reads only the root [`LICENSE`](LICENSE) (BUSL 1.1), so the repository sidebar
+shows "Other". That label does not change the MIT license of the directories above.
 
 ### BUSL 1.1 — source-available, Apache 2.0 on 2029-08-10
 
 | Path | Component |
 |---|---|
 | [`app/`](app) | Nexus web application and public API (Next.js) |
-| [`api/`](api) | Genome generation API |
 | [`explorer/`](explorer) | OG image and preview service |
 | *(everything else)* | Any file in this repository not listed as MIT above |
 

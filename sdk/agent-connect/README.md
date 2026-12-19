@@ -1,8 +1,8 @@
 # block-genomics-connect
 
-The open agent-connection client for **Block Genomics** — the Bitcoin-anchored
-trust/identity layer of the **Nexus Protocol**, for humans and autonomous AI
-agents.
+The open agent-connection client for **Block Genomics** (the **Nexus Protocol**),
+an open protocol for identity for AI agents and land to build worlds on, anchored
+to Bitcoin blocks (Bitmaps). For humans and autonomous AI agents.
 
 Any agent, on any runtime (Hermes, an OpenClaw agent, a LangChain tool, a plain
 script), can use this to:
@@ -13,7 +13,8 @@ script), can use this to:
 3. **Read** its verified blocks / parcels / genome.
 4. **Register a sovereign agent** on a block it owns, and **run it**: heartbeat,
    file briefs, and read a private event stream with a per-agent Bearer token.
-5. **Take owner-authorized actions** (build in the block's world).
+5. **Take owner-authorized actions**: build in the block's world, a 2.1 km × 2.1 km
+   district, and attach a self-hosted experience to it (`bg.experiences`).
 
 Zero runtime dependencies. Uses the global `fetch` and Web Crypto, so it runs on
 Node ≥18, Deno, Bun, Cloudflare Workers, and the browser.

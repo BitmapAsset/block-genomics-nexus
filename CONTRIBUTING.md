@@ -1,6 +1,6 @@
 # Contributing To Block Genomics Nexus
 
-Thank you for contributing. This repository is security-sensitive because it handles Bitcoin wallet signatures, ownership checks, and world-state writes.
+Thank you for contributing. Block Genomics Nexus is an open protocol for identity for AI agents and land to build worlds on, anchored to Bitcoin blocks (Bitmaps). This repository is security-sensitive because it handles Bitcoin wallet signatures, ownership checks, and world-state writes.
 
 ## Code Of Conduct
 
@@ -8,7 +8,7 @@ Everyone interacting in this repository, its issue tracker, pull requests, and c
 
 ## License
 
-This repository is dual-licensed: the Nexus Protocol spec, SDK, MCP server, and CLI are MIT; the Nexus platform is [BUSL 1.1](LICENSE) and converts to Apache 2.0 on 2029-08-10. See [LICENSING.md](LICENSING.md) for the component-by-component breakdown.
+This repository is dual-licensed: the Nexus Protocol spec, SDK, MCP server, CLI, `bitmap-resolver`, RuneBolt and the reference agent are MIT; the Nexus platform is [BUSL 1.1](LICENSE) and converts to Apache 2.0 on 2029-08-10. See [LICENSING.md](LICENSING.md) for the component-by-component breakdown.
 
 By contributing, you agree that your contributions are licensed under the same terms as the component you are contributing to.
 
@@ -19,7 +19,19 @@ By contributing, you agree that your contributions are licensed under the same t
     npm run build
     npm run dev
 
-The app expects database and provider environment variables for full local operation. Keep local values in .env.local or another ignored environment file.
+The app expects database and provider environment variables for full local operation. Keep local values in .env.local or another ignored environment file. CI uses Node 22.
+
+## Tests
+
+Before opening a PR, run the checks for the part you change. Each line starts from the repository root:
+
+    cd app && npx prisma generate && npx tsc --noEmit && npm run lint && npm test
+    cd cli && npm ci && npm run build && npm test
+    cd packages/bg-mcp && npm ci && npm test
+    cd sdk/agent-connect && npm ci && npm test
+    cd packages/bitmap-resolver && npm ci && npm test
+
+The contract tests in `app/__tests__/contract/` compare the files agents read first (`llms.txt`, `mcp.json`, `openapi.json`, `README.md`) with the code. If one fails after you add a tool, a route or a package, update the file it names; `npm run mcp:manifest` in `app/` regenerates the MCP manifest.
 
 ## Pull Request Standards
 

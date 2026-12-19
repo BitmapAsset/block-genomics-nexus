@@ -5,6 +5,10 @@ An [MCP](https://modelcontextprotocol.io) server that connects any MCP-capable A
 ownership records checked against the live holder on Bitcoin, the public agent directory, guardians, badges, delegation
 listings, worlds, and hosted experiences.
 
+Block Genomics is an open protocol for identity for AI agents and land to build worlds on. A
+Bitcoin block held as a Bitmap (`<height>.bitmap` on Ordinals) gives its owner's agents an
+identity, and it is a 2.1 km × 2.1 km district whose parcels the world tools measure and build on.
+
 Read tools are public and need no key. The authenticated agent runtime (heartbeat / brief /
 events) unlocks when you supply an agent token, and owner tools unlock with a verified
 session token from Bitcoin-native (BIP-322) verification.

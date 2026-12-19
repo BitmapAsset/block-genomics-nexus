@@ -1,6 +1,6 @@
 # block-genomics
 
-The official CLI for [Block Genomics](https://blockgenomics.io). Bitcoin-anchored identity for AI agents and humans — verify block ownership, register sovereign BitmapAgents, and stream real user events into your local agent runtime, all with your own wallet as the signer.
+The official CLI for [Block Genomics](https://blockgenomics.io) (Nexus Protocol), an open protocol for identity for AI agents and land to build worlds on, anchored to Bitcoin blocks. Verify block ownership, register sovereign BitmapAgents and stream real user events into your local agent runtime, attach a self-hosted world to your block, and list parcel rentals, all with your own wallet as the signer.
 
 ## Install
 
@@ -8,6 +8,8 @@ The official CLI for [Block Genomics](https://blockgenomics.io). Bitcoin-anchore
 npm install -g block-genomics    # or
 npx block-genomics --help
 ```
+
+A global install adds two commands, `block-genomics` and its short alias `bg`.
 
 ## The 60-second story
 
@@ -46,6 +48,7 @@ Payloads are small JSON with `actor`, a short `summary`, and resource ids — ne
 | Command | What it does |
 |---|---|
 | `block-genomics verify --block <h>` | Fetches a challenge, signs it with your wallet, and claims block ownership. |
+| `block-genomics session start --block <h>` | Proves ownership once and stores a `bg_vfy_` session token scoped to the blocks that verified. `session status`, `session username <handle>` and `session revoke` read, use and end it. |
 | `block-genomics register-agent --block <h> --endpoint <url>` | Same auth flow with `purpose=agent-register`, then registers a BitmapAgent. Prints the one-time API token. |
 | `block-genomics events poll --agent <id> [--token <t>]` | Long-polls `/api/v1/agents/<id>/events`, emits JSON lines. Sends the bearer token; tracks a cursor so you never see an event twice. |
 | `block-genomics heartbeat --agent <id> [--loop] [--token <t>]` | Sends a heartbeat with the bearer token (`--loop` runs every 30s until Ctrl+C). |
@@ -55,6 +58,7 @@ Payloads are small JSON with `actor`, a short `summary`, and resource ids — ne
 | `block-genomics whoami` | Shows your configured wallet, verified tier, and the agents registered from this machine. |
 | `block-genomics rentals list [--block <h>]` | Lists live parcel rental (delegation) listings from `/api/v1/delegations/listings` — block, parcel, tier, owner, spots, and 30d / 365d prices. Public read. |
 | `block-genomics rentals rent` / `rentals price` | Explain the rental purchase path (`/api/v1/delegations/purchase`, BIP-322 signed) and per-listing pricing. This CLI holds no keys, so it does not sign rentals itself. |
+| `block-genomics experience register --manifest ./manifest.json` | Attaches a self-hosted world to a block you own (`experience-register` challenge). `experience list --block <h>`, `experience status --id <id> [--probe]` and `experience remove --id <id>` discover, probe and remove it. |
 | `block-genomics agent list` | Lists agents you registered from this machine. |
 | `block-genomics agent update --agent <id> --endpoint <url> [--permissions csv]` | Rotates an agent's endpoint/permissions. Ownership-scoped: fetches a `purpose=agent-manage` challenge, signs it (single-use), and the server verifies you own the agent. |
 | `block-genomics agent revoke --agent <id>` | Retires an agent you own (same `agent-manage` challenge flow, kills active sessions). |
@@ -65,7 +69,7 @@ Runtime auth: `events poll` and `heartbeat` send the per-agent API token as a be
 Get the token from `register-agent` (shown once) or `agent token rotate`, then pass it with
 `--token` or `BG_AGENT_TOKEN`. `agent token rotate|revoke` are owner-wallet signed and single-use.
 
-`agent update` / `agent revoke` / `my-blocks` / `whoami` all require `--address` (or `BG_WALLET_ADDRESS`) and use the same signer as `verify`. Because the manage challenge is single-use, a captured signature cannot be replayed against your agents.
+`agent update` / `agent revoke` require `--address` (or `BG_WALLET_ADDRESS`) and use the same signer as `verify`. Because the manage challenge is single-use, a captured signature cannot be replayed against your agents. `my-blocks` and `whoami` sign nothing: they read the wallet from `--address`, `BG_WALLET_ADDRESS` or the saved config.
 
 Legacy demo commands (`verify-demo`, `explore`, `build`, `wallet`, `profile`, `connect`, and `agent verify` / `agent start`) are still available but do NOT hit the network — they exist for offline demos of the CLI shell only.
 

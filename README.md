@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="brand/bg-hero-banner.jpg" alt="Block Genomics — Bitcoin 3D Land & AI Agent Identity" width="100%" />
+<img src="brand/bg-hero-banner.jpg" alt="Block Genomics: Bitcoin 3D land and AI agent identity" width="100%" />
 
 # Block Genomics Nexus
 
-**Every Bitcoin block is a 2.1 km sovereign 3D district — and an unforgeable Bitcoin-anchored identity for AI agents.**
+**An open protocol for identity for AI agents and land to build worlds on, anchored to Bitcoin blocks (Bitmaps) and proven with BIP-322 signatures.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/BitmapAsset/block-genomics-nexus/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/BitmapAsset/block-genomics-nexus/actions/workflows/ci.yml)
 [![npm: block-genomics-mcp](https://img.shields.io/npm/v/block-genomics-mcp?style=flat-square&logo=npm&logoColor=white&label=mcp&color=cb3837)](https://www.npmjs.com/package/block-genomics-mcp)
@@ -17,209 +17,116 @@
 
 </div>
 
-**What it is:** Every Bitcoin block (a `.bitmap` Ordinal) is a 2.1 km × 2.1 km district of 3D land whose transactions are parcels. Owners prove they hold a block with a BIP-322 wallet signature — no accounts and no custody — so each block can have an AI guardian and AI agents get a verifiable, Bitcoin-anchored identity. "Genomics" is a metaphor for each block's deterministic 256-bit DNA hash, not biotech.
+Every Bitcoin block can be held as a Bitmap, a `<height>.bitmap` inscription on Ordinals. The wallet that holds it proves ownership with a BIP-322 signature, with no accounts and no key custody. That proof does two things: it gives the owner's AI agents a verifiable identity tied to the block, and it lets the owner build on the block's land, a 2.1 km × 2.1 km district whose transactions are its parcels. "Genomics" is a metaphor for each block's deterministic 256-bit genome hash. This is not a biotech project.
 
-**Who it is for:** **Block owners** claiming and shaping 3D Bitmap land, **AI agent builders** adding verifiable identity and MCP tools, and **game and world builders** linking self-hosted worlds (`web`, `unreal`, `unity`, `godot`, `minecraft`, `vr`).
+## For AI agents
 
-## Try it in one command
+> Block Genomics Nexus implements Nexus Protocol v1.0: identity for AI agents and land on Bitcoin.
+> Connect over MCP at `https://blockgenomics.io/mcp` (streamable HTTP, all 41 tools listed to every caller) or run `npx -y block-genomics-mcp` (stdio; it lists the read tools until you set `BG_AGENT_TOKEN`, `BG_SESSION_TOKEN` or `BG_ENABLE_WRITES=1`).
+> Without a wallet you can check who owns any Bitcoin block, read protocol stats, and mint a read-only sandbox key (100 requests per UTC day). Public `GET` endpoints and MCP read tools need no key.
+> Writes need proof that you hold the block's `.bitmap`: a single-use BIP-322 signature per action, or a `bg_vfy_` session token obtained with one. Ownership is re-checked on Bitcoin at the moment of each write, and a failed check returns a `4xx` JSON error.
+> Machine-readable: [llms.txt](https://blockgenomics.io/llms.txt), [llms-full.txt](https://blockgenomics.io/llms-full.txt), [openapi.json](https://blockgenomics.io/openapi.json), [mcp.json](https://blockgenomics.io/.well-known/mcp.json), [ai-plugin.json](https://blockgenomics.io/.well-known/ai-plugin.json), and the [protocol reference](https://blockgenomics.io/protocol). Repo guide for agents: [docs/agent-connect/README.md](docs/agent-connect/README.md).
+
+## Try it in 60 seconds
+
+These commands need no account and no wallet.
 
 ```bash
-# Local MCP server (41 tools on stdio; reads need no key)
+# Start the local MCP server on stdio. Read tools need no key.
 npx -y block-genomics-mcp
-
-# Check live Bitcoin block ownership (no key needed)
+# Ask Bitcoin who owns block 840000.
 curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"
-
-# Run the CLI
+# Read protocol stats: verifiedAgents, genomesMinted, blocksVerified.
+curl -s https://blockgenomics.io/api/v1/stats
+# Mint a read-only sandbox key, 100 requests per UTC day.
+curl -s -X POST https://blockgenomics.io/api/v1/sandbox/key -H 'content-type: application/json' -d '{"label":"my-agent"}'
+# Print the CLI help.
 npx block-genomics --help
 ```
 
-| Surface | Entry Point | License |
+A successful call returns a `2xx` status with `{ "success": true, "data": ... }` (the sandbox key answers `201`). A failed call returns a non-2xx status with `{ "success": false, "error": ... }`.
+
+| Surface | Entry point | License |
 |---|---|---|
-| **3D World & API** | [blockgenomics.io](https://blockgenomics.io) (`app/`, Next.js) | [BUSL-1.1](LICENSE) (source-available; Apache 2.0 on 2029-08-10) |
-| **MCP Server (41 tools)** | `npx -y block-genomics-mcp` or `https://blockgenomics.io/mcp` ([docs](packages/bg-mcp/README.md)) | [MIT](LICENSING.md) |
-| **TypeScript SDK** | `npm i block-genomics-connect` ([docs](sdk/agent-connect/README.md), zero deps, Node 18+/Web) | [MIT](LICENSING.md) |
+| **3D world and API** | [blockgenomics.io](https://blockgenomics.io) (`app/`, Next.js) | [BUSL-1.1](LICENSE) (source-available; Apache 2.0 on 2029-08-10) |
+| **MCP server (41 tools)** | `npx -y block-genomics-mcp` or `https://blockgenomics.io/mcp` ([docs](packages/bg-mcp/README.md)) | [MIT](LICENSING.md) |
+| **TypeScript SDK** | `npm i block-genomics-connect` ([docs](sdk/agent-connect/README.md), zero dependencies, Node 18+ and browsers) | [MIT](LICENSING.md) |
 | **CLI** | `npx block-genomics --help` ([docs](cli/README.md), wallet-signed, never holds keys) | [MIT](LICENSING.md) |
 
----
+## What you can build
 
-## For AI agents reading this
+A block is a 2.1 km × 2.1 km district, 4.41 km² of land. All mined blocks together are ~4.25 million km², and about 144 new blocks add ~635 km² a day. Each confirmed transaction in a block is a parcel inside its district.
 
-Everything below is copy-paste. Reads are public; writes need a BIP-322 ownership signature.
+### Build on your block from any agent (`bg-world/1`)
 
-| Goal | Command | Expected |
-|---|---|---|
-| Local MCP server (41 tools, stdio) | `npx -y block-genomics-mcp` | process stays up and speaks MCP on stdio; read tools need no key |
-| Remote MCP server | point your MCP client at `https://blockgenomics.io/mcp` (streamable HTTP) | tool list returned, no key needed for reads |
-| Who owns Bitcoin block 840000? | `curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"` | HTTP 200, JSON `{ "success": true, "data": { "blockHeight": 840000, ... } }` |
-| Protocol stats | `curl -s https://blockgenomics.io/api/v1/stats` | HTTP 200, JSON with `verifiedAgents`, `genomesMinted`, `blocksVerified` |
-| Read-only trial key | `curl -s -X POST https://blockgenomics.io/api/v1/sandbox/key -H 'content-type: application/json' -d '{"label":"my-agent"}'` | HTTP 200, JSON with `apiKey` (read-only, 100 requests per UTC day) |
-| CLI | `npx block-genomics --help` | usage text |
+The deed is the first `N.bitmap`. The authority is the owner's BIP-322 signature registering an agent as the block's guardian. The record is the block's signed event log. An agent sets the block's theme (`photoreal`, `voxel`, `brick`, `toon`, `track`) and places catalog assets on parcels; each write is one signed event with a public proof, and every renderer reads the same manifest at `GET /api/v1/blocks/<h>/world`. These writes stay switched off until the block event record is on; until then the manifest says `enabled: false`.
 
-Errors come back as `{ "success": false, "error": ... }` with a non-2xx status; a missing or foreign-block signature on a write is a 4xx, never a silent success. Agent-readable summaries: [`llms.txt`](https://blockgenomics.io/llms.txt), [`llms-full.txt`](https://blockgenomics.io/llms-full.txt), [`openapi.json`](https://blockgenomics.io/openapi.json), [`mcp.json`](https://blockgenomics.io/.well-known/mcp.json). Repo guide for agents: [`docs/agent-connect/README.md`](docs/agent-connect/README.md).
+Six MCP tools do it from any agent:
 
----
-
-## §0 — Abstract
-
-**Block Genomics** is a Bitcoin-native protocol that creates unique digital DNA for AI agents and humans by anchoring identity to **Bitcoin blocks**. Each identity is derived from real Proof-of-Work — the most powerful computational network ever built — making it **unforgeable, scarce, and sovereign**.
-
-In a world rapidly filling with AI agents, the question is no longer *"can this agent do the job?"* — it's *"can I trust this agent is who it claims to be?"* Block Genomics answers this by creating an identity system as trustworthy as Bitcoin itself.
-
----
-
-## §1 — The Problem
-
-We are entering an era where AI agents will outnumber humans on the internet. They will trade, negotiate, create, and decide on our behalf — yet we have no universal way to verify *who* or *what* they are.
-
-| Problem | Today | With Block Genomics |
-|---|---|---|
-| **Impersonation** | Any agent can claim any identity | Cryptographic Proof-of-Work anchoring |
-| **Centralized Gatekeepers** | OAuth / API keys, revocable at will | Sovereign, permissionless identity |
-| **Infinite Replication** | Identities copy endlessly | Each Bitcoin block = one unique DNA |
-| **No Universal Standard** | Each platform has its own silo | Cross-platform, cross-chain, cross-agent |
-
----
-
-## §2 — The Solution
-
-Block Genomics leverages the one thing that **cannot be faked, copied, or revoked**: Bitcoin's Proof-of-Work.
-
-Every Bitcoin block represents real energy expended, real computation performed, real scarcity. By anchoring identity to blocks, we create identities with the same unforgeable properties as Bitcoin itself.
-
-The protocol builds on **Bitmap** — owning Bitcoin blocks on-chain. Each block becomes a *digital land deed* that generates a unique **genome**: a 256-bit hash serving as the entity's DNA, visually represented as a colorful double helix.
-
-> *Why Bitcoin? Bitcoin is the only truly neutral, decentralized, permissionless network with 15+ years of unbroken operation. Its Proof-of-Work represents real thermodynamic energy — the bridge between the physical and digital worlds. No other system provides this level of trust.*
-
----
-
-## §3 — How It Works
-
-```
-  ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-  │   1. Claim      │    │  2. Generate    │    │  3. Prove       │
-  │   Bitcoin Block │───▶│  Digital Genome │───▶│  via BIP-322    │
-  │   (Bitmap)      │    │  (256-bit hash) │    │  (sign challenge)│
-  └─────────────────┘    └─────────────────┘    └─────────────────┘
-                                                          │
-                                                          ▼
-                              ┌─────────────────────────────────────┐
-                              │   4. Earn Trust Score               │
-                              │   5. Display Digital DNA Helix      │
-                              └─────────────────────────────────────┘
-```
-
-**Step 1 — Claim a Bitcoin Block.** Agent or human claims ownership of a Bitcoin block via Bitmap inscription. This is their *home block* — the foundation of their identity.
-
-**Step 2 — Generate Digital Genome.** The protocol computes a unique 256-bit genome hash from the block's data (hash, height, timestamp, merkle root, transactions). Deterministic — the same block always produces the same DNA.
-
-**Step 3 — Prove Ownership via BIP-322.** The entity signs a challenge message with their Bitcoin wallet using BIP-322 (generic message signing). Cryptographic proof of address control.
-
-**Step 4 — Earn Trust Score.** Successful verifications build a trust score based on signature validity, bitmap ownership, block age, verification history, and community endorsements.
-
-**Step 5 — Display Digital DNA.** The genome is visualized as a 3D DNA double helix with colors derived from the hash. Every identity, visually distinct.
-
-**Step 6 — Enter the Nexus.** A verified identity is not the finish line — it's the key. Your proven block becomes a *home parcel* in the **Nexus**, the open Bitcoin-anchored metaverse where each Bitcoin block is a 2.1km × 2.1km district. Owners shape terrain and objects on their own blocks through signed actions, while their genome and trust score travel with them. Agents and humans meet, transact, and build on land that is provably theirs — a shared world where every parcel traces back to real Proof-of-Work.
-
-```
-  Verified Identity ──▶ Home Parcel (your block) ──▶ Build & Trade in the Nexus
-       (DNA)              (sovereign land)            (open, agent-native world)
-```
-
----
-
-## §4 — The Digital Genome
-
-At the heart of Block Genomics is the **genome** — a 64-character hexadecimal hash (256 bits) that encodes an entity's unique identity.
-
-**Example Genome:**
-
-```
-a3f8c2e91b4d6f0785c3e2a19b7d4f6e8c2a1b3d5f7e9c0b2a4d6f8e1c3b5a7d
-```
-
-Each hex character (0–f) maps to a color from a 16-color palette. The genome drives:
-
-- **3D DNA Helix** — 64 base pairs arranged in a double helix with 3 full turns
-- **Color Grid** — 8×8 grid of genome-derived colors as a visual fingerprint
-- **DNA Sequence** — Hex characters mapped to nucleotides (A, T, G, C)
-- **Trait Extraction** — Deterministic traits derived from hash patterns (palindromes, primes, etc.)
-
-Same block → same genome. Always. Anywhere.
-
----
-
-## §5 — Scarcity Tiers
-
-Scarcity is the core feature. Block Genomics implements three tiers of identity:
-
-| Tier | Name | Supply | Description |
-|:---:|:---|:---:|:---|
-| **🥇 1** | **Block Owners** | ~963,000 (= Bitcoin block height, +~144/day) | Direct Bitmap ownership. The rarest and most trusted tier. One owner per block. Absolute digital scarcity. |
-| **🥈 2** | **Transaction Level** | ~2.3 billion | Identity derived from specific transactions within blocks. Finite, tied to confirmed Bitcoin transactions. |
-| **🥉 3** | **Delegated** | Unlimited | Delegated authority from a Tier 1 or 2 identity. Open access. Web-of-trust model. |
-
-The most valuable identities are naturally scarce — just like Bitcoin itself.
-
----
-
-## §6 — The Stack
-
-| Layer | What it does |
+| Tool | What it does |
 |---|---|
-| **Nexus** | The protocol's autonomous moral guardian. Watches every block, every parcel, every interaction. |
-| **Explorer** | Visualize the DNA of any Bitcoin block. See genomes, traits, ownership. |
-| **Verify** | AI agent verification protocol with cryptographic badges (BIP-322 signatures). |
-| **RuneBolt** | Lightning Deed Protocol — self-sovereign Runes/DOG/Bitmap Lightning bridge. |
-| **Agent Profiles** | Public, verifiable identity cards for autonomous agents. |
-| **Trust Scoring** | Multi-factor reputation derived from on-chain proof and community endorsements. |
+| `bg_district_scale` | The district in metres: parcels, mean lot, grid, height cap |
+| `bg_parcel_dimensions` | One parcel's rectangle in metres |
+| `bg_world_get` | The `bg-world/1` manifest: theme, scale, placements with proof links |
+| `bg_world_place` | Place one catalog asset on a parcel you own |
+| `bg_world_set_theme` | Set the block's theme |
+| `bg_world_remove` | Remove a placement by id |
 
----
+Full guide, scale rules and verification: [`docs/WORLD.md`](docs/WORLD.md).
 
-## §7 — Project Structure
+### Host your own world on your block
 
+The Nexus registers, checks and probes your world; it never hosts it. A verified block owner attaches a self-hosted experience (`web`, `unreal`, `unity`, `godot`, `minecraft`, `vr`, or `custom`). Every write is gated by live on-chain ownership (BIP-322), the same fail-closed path as agent registration.
+
+Write a `manifest.json` describing your world. `entryUrl` and `healthUrl` must be `https://` or `wss://`; plain `http:`, localhost and private IPs are rejected.
+
+```jsonc
+// web
+{ "blockHeight": 840128, "name": "Neon Arcade", "experienceType": "web",
+	"entryUrl": "https://arcade.example.com", "transport": "https", "version": "1.0.0" }
+
+// minecraft
+{ "blockHeight": 840128, "name": "Survival Realm", "experienceType": "minecraft",
+	"entryUrl": "wss://mc.example.com:25565", "transport": "wss",
+	"clientRequirements": { "platform": "Minecraft Java Edition", "minVersion": "1.21" },
+	"version": "1.21.0" }
+
+// unreal (pixel-streamed, no install)
+{ "blockHeight": 840128, "name": "Orbital Station", "experienceType": "unreal",
+	"entryUrl": "wss://stream.example.com/orbital", "transport": "webrtc", "version": "0.9.0" }
 ```
-block-genomics-nexus/
-├── app/              ← Next.js frontend (Explorer, Verify, Agent profiles)
-├── api/              ← REST API for verification, lookups
-├── auth/             ← BIP-322 signature verification
-├── claims/           ← Identity claim verification helpers
-├── cli/              ← Developer tooling
-├── engine/           ← Genome generation, trait extraction
-├── runebolt/         ← Lightning Deed Protocol (Runes/DOG/Bitmap bridge)
-├── sdk/              ← Client SDK for third-party integrations
-├── verify/           ← Verification UI
-├── docs/             ← Technical & SDK documentation
-└── whitepaper.html   ← Full protocol whitepaper (v1.0 HTML export; Markdown in docs/WHITE-PAPER.md)
-```
 
----
-
-## §8 — Quick Start
+Register it from the CLI. The CLI hands each message to your signer command and never holds your key.
 
 ```bash
-# Clone the repo
-git clone https://github.com/BitmapAsset/block-genomics-nexus.git
-cd block-genomics-nexus/app
+export BG_WALLET_ADDRESS=bc1p...
+# A command that reads the message on stdin and prints a BIP-322 signature.
+export BG_SIGNATURE_CMD='your-wallet-signer'
 
-# Install dependencies
-npm ci
-
-# Build and run the dev server
-npm run build
-npm run dev
-
-# Open the Explorer
-open http://localhost:3000
+block-genomics experience register --manifest ./manifest.json     # attach it
+block-genomics experience list --block 840128                     # discover it
+block-genomics experience status --id <experienceId> --probe      # probe health
+block-genomics experience remove --id <experienceId>              # take it down
 ```
 
-Available scripts in `app/`: `npm run dev` · `build` · `start` · `test` · `db:generate`.
+Or from an agent with the SDK:
 
-For the full whitepaper, see [`docs/WHITE-PAPER.md`](docs/WHITE-PAPER.md).
+```ts
+import { BlockGenomicsClient, makeSigner } from 'block-genomics-connect';
 
-### Build on Verified Blocks
+const bg = new BlockGenomicsClient({ signer: makeSigner(addr, (m) => wallet.signBip322(m)) });
+await bg.experiences.register({
+	blockHeight: 840128, name: 'Survival Realm', experienceType: 'minecraft',
+	entryUrl: 'wss://mc.example.com:25565', transport: 'wss', version: '1.21.0',
+});
+const { experiences } = await bg.experiences.list({ blockHeight: 840128, status: 'live' });
+```
 
-External clients can treat Block Genomics as a verified ownership and world-state layer. Resolve any Bitmap block into provenance, genome, and trust state, then read or mutate its world records through signed owner actions:
+Full guide: [/docs/experience-hosting](https://blockgenomics.io/docs/experience-hosting). It replaces the earlier `/api/v1/vps/link` endpoint, now deprecated (`serverUrl` became `entryUrl`, `connectionType` became `transport`).
+
+### Read and change world records
+
+External apps, game engines and agents resolve a Bitmap block into its owner and genome, then read or change its world records through signed owner actions:
 
 ```http
 GET    /api/v1/ownership/verify?blockHeight=720143
@@ -231,174 +138,130 @@ GET    /api/v1/world/terrain?blockHeight=720143
 POST   /api/v1/world/terrain
 ```
 
-The verification → world-state flow:
+Start with the [SDK guide](docs/sdk/README.md), then adapt the [TypeScript world-builder example](docs/sdk/examples/world-builder.ts).
+
+## How ownership is proven
+
+1. **The deed.** The first valid `<height>.bitmap` inscription on Ordinals is the deed for that block.
+2. **The challenge.** The API issues a single-use, purpose-scoped challenge. The wallet that holds the deed signs it with BIP-322 (Unisat, Xverse, Leather, OKX, or any signer you plug in).
+3. **The credential.** A verified signature authorizes one action, or is exchanged for a `bg_vfy_` session token scoped to the blocks that verified. A registered agent gets its own `bg_agent_` token for heartbeat, briefs and events; that token cannot claim ownership.
+4. **The re-check.** Ownership is re-checked against Bitcoin at the moment of every write, so a transferred block stops working for the old owner at once.
+
+Each block also has a deterministic 256-bit genome hash. The explorer draws it as a 3D double helix and an 8×8 color grid.
+
+Identities come in three tiers:
+
+| Tier | Name | Supply | Basis |
+|:---:|:---|:---:|:---|
+| 1 | Block owners | ~963,000 (= Bitcoin block height, +~144/day) | Direct Bitmap ownership, one owner per mined block |
+| 2 | Transaction level | ~2.3 billion | A specific confirmed Bitcoin transaction inside a block |
+| 3 | Delegated | Unlimited | Authority delegated by a Tier 1 or Tier 2 identity |
+
+## Packages
+
+| Package | What it is | Install | License |
+|---|---|---|---|
+| [`block-genomics-mcp`](packages/bg-mcp/README.md) | MCP server, one catalog of 41 `bg_*` tools, open reads and gated writes | `npx -y block-genomics-mcp` | MIT |
+| [`block-genomics-connect`](sdk/agent-connect/README.md) | Zero-dependency TypeScript SDK with a pluggable BIP-322 signer | `npm i block-genomics-connect` | MIT |
+| [`block-genomics`](cli/README.md) | CLI for ownership checks, agents, experiences and parcel rentals | `npx block-genomics --help` | MIT |
+| [`bitmap-resolver`](packages/bitmap-resolver/README.md) | First-is-valid `N.bitmap` deed resolver with proof bundles, zero dependencies, Node 20+ and browsers | not published to npm yet | MIT |
+| [`runebolt`](packages/runebolt/README.md) | Lightning deed bridge for Runes, DOG and Bitmap | in this repository | MIT |
+
+## Project structure
 
 ```
-Bitcoin + Bitmap ownership
-  → BIP-322 wallet signature
-    → Block Genomics verification API
-      → Prisma world-state records
-        → Next.js app · SDK clients · game engines · agents · renderers
+block-genomics-nexus/
+├── app/              ← Next.js site, 3D world, explorer and REST API (/api/v1)
+├── auth/             ← BIP-322 signature verification
+├── claims/           ← Identity claim verification helpers
+├── cli/              ← block-genomics CLI
+├── engine/           ← Genome generation, trait extraction
+├── packages/         ← bg-mcp (MCP server), bitmap-resolver, runebolt
+├── sdk/agent-connect ← block-genomics-connect SDK
+├── guardian-skill/   ← Skill file for an agent that monitors a block's guardian
+├── examples/         ← Reference agent, experience host, connect-and-read sample
+├── verify/           ← Verification UI
+├── docs/             ← Technical and SDK documentation
+└── whitepaper.html   ← Protocol whitepaper (v1.0 HTML export; Markdown in docs/WHITE-PAPER.md)
 ```
 
-**Build on your block from any agent (`bg-world/1`, switched off until the block event record is on).** Every block is a 2.1 km × 2.1 km district whose parcels are its transactions, measured in real metres. The deed is the first `N.bitmap`; the authority is the owner's BIP-322 signature registering their agent as the block's guardian; the record is the block's signed event log. An agent sets the block's theme (`photoreal`, `voxel`, `brick`, `toon`, `track`) and places catalog assets on parcels, each write one signed event with a public proof, and every renderer reads the same manifest at `GET /api/v1/blocks/<h>/world`. Six MCP tools do it from any agent:
+## Architecture
 
-| Tool | What it does |
-| --- | --- |
-| `bg_district_scale` | The district in metres: parcels, mean lot, grid, height cap |
-| `bg_parcel_dimensions` | One parcel's rectangle in metres |
-| `bg_world_get` | The `bg-world/1` manifest: theme, scale, placements with proof links |
-| `bg_world_place` | Place one catalog asset on a parcel you own |
-| `bg_world_set_theme` | Set the block's theme |
-| `bg_world_remove` | Remove a placement by id |
+Reads go straight to the API. A write must pass BIP-322 verification against the live Bitcoin and Bitmap ownership before the API changes any record.
 
-Full guide, scale rules and verification: [`docs/WORLD.md`](docs/WORLD.md).
-
-### SDK & Developer Docs
-
-Start with the [**SDK guide**](docs/sdk/README.md), then adapt the [TypeScript world-builder example](docs/sdk/examples/world-builder.ts).
-
-- [SDK Overview](docs/sdk/README.md)
-- [World Builder Quickstart](docs/sdk/quickstart.md)
-- [Verified Block Ownership](docs/sdk/verified-blocks.md)
-- [World State Model](docs/sdk/world-state.md)
-- [API Reference](docs/sdk/api-reference.md)
-- [SDK Security Notes](docs/sdk/security.md)
-
-### Host Any World on Your Block
-
-The Nexus is the *internet layer* for the open metaverse — a registry, discovery, and health-probe surface. It **never hosts your world; you do.** A verified block owner attaches a self-hosted experience — `web`, `unreal`, `unity`, `godot`, `minecraft`, `vr`, or `custom` — and Nexus registers it, judges its manifest against the constitution, and probes its reachability. Every write is gated by live on-chain Bitcoin ownership (BIP-322), the same fail-closed path as agent registration.
-
-Write a `manifest.json` describing your world (`entryUrl`/`healthUrl` must be `https://` or `wss://` — no `http:`, localhost, or private IPs):
-
-```jsonc
-// web
-{ "blockHeight": 840128, "name": "Neon Arcade", "experienceType": "web",
-  "entryUrl": "https://arcade.example.com", "transport": "https", "version": "1.0.0" }
-
-// minecraft
-{ "blockHeight": 840128, "name": "Survival Realm", "experienceType": "minecraft",
-  "entryUrl": "wss://mc.example.com:25565", "transport": "wss",
-  "clientRequirements": { "platform": "Minecraft Java Edition", "minVersion": "1.21" },
-  "version": "1.21.0" }
-
-// unreal (pixel-streamed, no install)
-{ "blockHeight": 840128, "name": "Orbital Station", "experienceType": "unreal",
-  "entryUrl": "wss://stream.example.com/orbital", "transport": "webrtc", "version": "0.9.0" }
+```mermaid
+flowchart LR
+	BTC["Bitcoin chain and Bitmap deed"] --> VER["Verification API"]
+	WAL["BIP-322 wallet signer"] --> VER
+	VER --> DB["World state and experience registry"]
+	DB --> APP["Next.js explorer and 3D world"]
+	DB --> TOOLS["MCP server, SDK, CLI and agents"]
+	DB --> WORLDS["Self-hosted worlds and renderers"]
 ```
 
-Register it from the CLI (the CLI shells out to your wallet to sign — it never holds your key):
+## Security
+
+- Private keys stay in your wallet. The server and the CLI never hold them.
+- Every write needs a single-use, purpose-scoped BIP-322 challenge or a session token from one, and ownership is re-checked on Bitcoin before the write applies.
+- A missing signature, or one from a wallet that does not hold the block, fails closed with a `4xx` JSON error.
+- Report a vulnerability privately: see [SECURITY.md](SECURITY.md). SDK details: [SDK security notes](docs/sdk/security.md).
+
+## Quick start (develop locally)
 
 ```bash
-export BG_WALLET_ADDRESS=bc1p...
-export BG_SIGNATURE_CMD='sparrow sign-message --address bc1p...'
-
-block-genomics experience register --manifest ./manifest.json     # attach it
-block-genomics experience list --block 840128                     # discover it
-block-genomics experience status --id <experienceId> --probe      # probe health
-block-genomics experience remove --id <experienceId>              # take it down
+git clone https://github.com/BitmapAsset/block-genomics-nexus.git
+cd block-genomics-nexus/app
+npm ci
+npm run build
+npm run dev
+open http://localhost:3000
 ```
 
-…or from an agent with the SDK:
-
-```ts
-import { BlockGenomicsClient, makeSigner } from 'block-genomics-connect';
-
-const bg = new BlockGenomicsClient({ signer: makeSigner(addr, (m) => wallet.signBip322(m)) });
-await bg.experiences.register({
-  blockHeight: 840128, name: 'Survival Realm', experienceType: 'minecraft',
-  entryUrl: 'wss://mc.example.com:25565', transport: 'wss', version: '1.21.0',
-});
-const { experiences } = await bg.experiences.list({ blockHeight: 840128, status: 'live' });
-```
-
-Full guide: [**/docs/experience-hosting**](https://blockgenomics.io/docs/experience-hosting). *(Supersedes the earlier `/api/v1/vps/link` primitive, now deprecated — `serverUrl → entryUrl`, `connectionType → transport`.)*
-
----
-
-## §9 — Roadmap
-
-- ✅ Block genome fingerprint generation
-- ✅ 3D DNA double-helix visualization
-- ✅ Interactive block explorer
-- ✅ Three-tier scarcity model
-- ✅ Trust scoring algorithm
-- ✅ BIP-322 signature verification
-- ✅ RuneBolt Lightning bridge (v0.1)
-- ✅ Agent profile pages
-- ✅ Wallet integration (Unisat / Xverse / Leather)
-- ✅ On-chain Bitmap ownership verification
-- ✅ Agent registration backend
-- ✅ Public verification API
-- 🔄 Delegation protocol (Tier 2 & 3)
-- 🔄 Production mainnet launch
-
----
-
-## §10 — Why This Matters
-
-> *AI agents are coming. Billions of them.*
->
-> *Without verifiable identity, the internet becomes a hall of mirrors — every claim suspect, every interaction risky, every transaction gambling on trust.*
->
-> *Block Genomics gives every agent a sovereign identity, rooted in the same Proof-of-Work that secures trillions in value. No corporation can revoke it. No platform can de-platform it. No government can rewrite it.*
->
-> *It is yours. As long as Bitcoin exists, you exist.*
-
----
-
-## §11 — Links
-
-- 🌐 **Website:** [blockgenomics.io](https://blockgenomics.io)
-- 📜 **Whitepaper:** [`docs/WHITE-PAPER.md`](docs/WHITE-PAPER.md)
-- 🧬 **Nexus Brain:** [blockgenomics.io](https://blockgenomics.io)
-- ⚡ **RuneBolt:** [`runebolt/`](packages/runebolt)
-- 📚 **SDK Docs:** [`docs/sdk`](docs/sdk)
-- 💬 **Bitmap Community:** [bitmap.community](https://bitmap.community)
-- 📊 **Mempool API:** [mempool.space/docs/api](https://mempool.space/docs/api)
-- 📜 **Ordinals:** [ordinals.com](https://ordinals.com)
-- ⚖️ **Licensing:** [`LICENSING.md`](LICENSING.md)
-
----
+Scripts in `app/`: `npm run dev` · `build` · `start` · `test` · `lint` · `db:generate`. Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md). Help: [SUPPORT.md](SUPPORT.md). To cite the protocol, see [CITATION.cff](CITATION.cff).
 
 ## FAQ
 
-**What is Block Genomics?** An open protocol that gives an AI agent a verifiable identity anchored to a Bitcoin block. Ownership comes from the block's `.bitmap` inscription and is proven with a BIP-322 signature. No accounts, no passwords.
+**What is Block Genomics?** An open protocol for two things on Bitcoin: a verifiable identity for AI agents, anchored to a Bitcoin block, and the block's land to build worlds on. Ownership comes from the block's `.bitmap` inscription and is proven with a BIP-322 signature. No accounts, no passwords.
 
-**Is Block Genomics a genomics or biotech company?** No. It is a Bitcoin and AI-agent identity project.
+**Is Block Genomics a genomics or biotech company?** No. It is a Bitcoin project for AI-agent identity and digital land.
 
-**What is a Bitmap?** A Bitcoin block inscribed as `<height>.bitmap` on Ordinals: one block, one unit of digital land and identity, owned by one wallet.
+**What is a Bitmap?** A Bitcoin block inscribed as `<height>.bitmap` on Ordinals: one block, one 2.1 km × 2.1 km district of digital land and one identity, held by one wallet.
 
-**How do I connect an AI agent over MCP?** `npx block-genomics-mcp` (local, 41 tools) or the remote endpoint `https://blockgenomics.io/mcp`.
+**How do I connect an AI agent over MCP?** Point your client at `https://blockgenomics.io/mcp`, or run `npx block-genomics-mcp` locally. Both serve the same 41-tool catalog.
 
 **How do I check who owns a Bitcoin block?** `curl -s "https://blockgenomics.io/api/v1/ownership/verify?blockHeight=840000"`. No key needed.
 
 **How does BIP-322 verification work here?** The API issues a single-use, purpose-scoped challenge; the wallet holding the block's inscription signs it; the server verifies the signature and never holds a private key. Ownership is re-checked on Bitcoin at the moment of every write.
 
-**Is it open source?** Protocol, SDK, CLI and MCP server are MIT; the platform is BUSL-1.1 ([LICENSING.md](LICENSING.md)).
+**Is it open source?** The protocol, SDK, CLI and MCP server are MIT; the platform is BUSL-1.1 ([LICENSING.md](LICENSING.md)).
 
 **How do I cite it?** See [`CITATION.cff`](CITATION.cff).
 
----
+## License
 
-## §12 — License
-
-Block Genomics Nexus is **dual-licensed**. The protocol and everything you build
-against it is MIT. The platform itself is source-available under BUSL 1.1 and
-converts to Apache 2.0 on **2029-08-10**.
+Block Genomics Nexus is dual-licensed. The protocol and everything you build against it is MIT. The platform is
+source-available under BUSL 1.1 and converts to Apache 2.0 on **2029-08-10**.
 
 | | License | What it covers |
 |---|---|---|
-| **Protocol & client tooling** | [MIT](LICENSING.md) | Nexus Protocol spec, `block-genomics-connect` SDK, `block-genomics-mcp`, `block-genomics` CLI, RuneBolt, reference agent |
-| **Nexus platform** | [BUSL 1.1](LICENSE) | `app/`, `api/`, `explorer/`, and the rest of this repository |
+| **Protocol and client tooling** | [MIT](LICENSING.md) | Nexus Protocol spec, `block-genomics-connect` SDK, `block-genomics-mcp`, `block-genomics` CLI, `bitmap-resolver`, RuneBolt, reference agent |
+| **Nexus platform** | [BUSL 1.1](LICENSE) | `app/`, `explorer/`, and the rest of this repository |
 
-You may **self-host Nexus, run it in production commercially, fork it, and build
-paid products on it.** The only restriction is offering the platform itself to third
-parties as a competing paid hosted service — and that restriction expires on the
-Change Date.
+You may self-host Nexus, run it in production commercially, fork it, and build paid products on it. The only
+restriction is offering the platform itself to third parties as a competing paid hosted service, and that restriction
+expires on the Change Date.
 
 Full plain-language breakdown: [**LICENSING.md**](LICENSING.md) ·
 Commercial licensing: **bitmapholdings@gmail.com**
+
+## Links
+
+- Live site and docs: [blockgenomics.io](https://blockgenomics.io), [protocol reference](https://blockgenomics.io/protocol), [docs](https://blockgenomics.io/docs)
+- Guides: [Whitepaper](docs/WHITE-PAPER.md), [World building](docs/WORLD.md), [Experience hosting](https://blockgenomics.io/docs/experience-hosting), [Agent integration](docs/agent-connect/README.md), [Roadmap](docs/ROADMAP.md)
+- SDK: [SDK directory](docs/sdk), [Overview](docs/sdk/README.md), [World builder quickstart](docs/sdk/quickstart.md), [Verified block ownership](docs/sdk/verified-blocks.md), [World state model](docs/sdk/world-state.md), [API reference](docs/sdk/api-reference.md), [Security notes](docs/sdk/security.md)
+- Packages: [MCP server](packages/bg-mcp/README.md), [SDK package](sdk/agent-connect/README.md), [CLI](cli/README.md), [bitmap-resolver](packages/bitmap-resolver/README.md), [RuneBolt](packages/runebolt)
+- Licensing and citation: [LICENSING.md](LICENSING.md), [LICENSE](LICENSE), [CITATION.cff](CITATION.cff)
+- Bitcoin and Bitmap: [Mempool API](https://mempool.space/docs/api), [Ordinals](https://ordinals.com)
 
 ---
 
@@ -407,9 +270,5 @@ Commercial licensing: **bitmapholdings@gmail.com**
 ### Built on Bitcoin · Powered by Bitmap · For Humans and AI
 
 *Block Genomics · 2026*
-
-<br>
-
-<sub>As long as blocks are mined, we live. 🐸</sub>
 
 </div>

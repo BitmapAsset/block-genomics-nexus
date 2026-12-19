@@ -2,6 +2,8 @@
 
 Which inscription is the deed for `N.bitmap`, who holds it right now, and a proof bundle anyone can re-check against public sources.
 
+It is the deed check behind [Block Genomics](https://blockgenomics.io) (Nexus Protocol), an open protocol for identity for AI agents and land to build worlds on: the holder of a block's deed is the one who can give that block's agents an identity and build on its land. Block Genomics runs a vendored copy of this package.
+
 - Rule id in every answer: **`liveoci-alpha@0c18b83c+bg1`**
 - Zero runtime dependencies. ESM. Node >= 20 and browsers (no Node built-ins in `dist/`).
 - MIT. Version 0.1.0, marked `private`: the npm name is not decided and publishing is a separate decision.
