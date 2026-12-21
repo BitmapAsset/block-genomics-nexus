@@ -55,7 +55,7 @@ jobs:
       # No dependency cache anywhere in this workflow: a release builds from a
       # clean install, so nothing restored from an earlier run can end up in
       # a published tarball (cache poisoning).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: sdk tests
@@ -101,7 +101,7 @@ jobs:
       # combination met neither: Node 20 is below the floor, and npm@latest is
       # now npm 12, which refuses to run on Node 20 at all. The tests above
       # run on Node 22, the line CI tests (see ci.yml).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
