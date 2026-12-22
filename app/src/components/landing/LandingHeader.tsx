@@ -203,9 +203,9 @@ export default function LandingHeader() {
       )}
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-4 sm:px-6 lg:px-8">
         {/* Logo */}
-        <Link href="/" className="flex shrink-0 items-center group">
+        <Link href="/" className="flex min-w-0 sm:shrink-0 items-center group">
           <span
-            className="whitespace-nowrap text-xl sm:text-2xl font-black tracking-tight"
+            className="truncate sm:overflow-visible text-lg sm:text-2xl font-black tracking-tight"
             style={{
               background: 'linear-gradient(135deg, #00ffcc 0%, #ffffff 30%, #aa44ff 60%, #ff8800 100%)',
               backgroundSize: '200% 200%',
@@ -227,11 +227,13 @@ export default function LandingHeader() {
         </nav>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {/* Phones get search inside the menu instead, so Connect stays on-screen */}
+          {/* Phones move search/theme into the menu and hide the empty bell so Connect stays on-screen */}
           <div className="hidden sm:block">
             <GlobalSearch />
           </div>
-          <NotificationBell />
+          <div className="hidden sm:block">
+            <NotificationBell />
+          </div>
           <div className="hidden sm:block">
             <ThemeToggle />
           </div>
