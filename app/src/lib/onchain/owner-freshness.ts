@@ -261,6 +261,18 @@ export async function resolveInscriptionOwnerAddress(
 }
 
 /**
+ * The holder and the output (`<txid>:<vout>:<offset>`) the latest check for an
+ * inscription agreed on, read from memory only: never a request. Null when the
+ * latest check named no holder. The render cache reads it right after its own
+ * check, so the output it keeps belongs to the holder it keeps
+ * (lib/publicOwnerLookup.ts compares the two addresses).
+ */
+export function peekAgreedHolder(inscriptionId: string): { address: string; satpoint: string } | null {
+  const owner = observations.get(inscriptionId)?.owner;
+  return owner ? { address: owner.address, satpoint: owner.satpoint } : null;
+}
+
+/**
  * Drop the stored observation for an inscription.
  *
  * Called once a transfer has been processed: a new on-chain owner has just been
@@ -271,6 +283,27 @@ export function invalidateInscriptionOwner(inscriptionId: string): void {
   observations.delete(inscriptionId);
   const rec = chainRecords.get(inscriptionId);
   if (rec) rec.lastVerifiedOwner = null;
+  for (const fn of invalidationListeners.values()) {
+    try {
+      fn(inscriptionId);
+    } catch {
+      // A listener's failure must not stop the invalidation.
+    }
+  }
+}
+
+const invalidationListeners = new Map<string, (inscriptionId: string) => void>();
+
+/**
+ * Called on every `invalidateInscriptionOwner`, so a cache built on these
+ * observations in THIS server instance (the page render cache,
+ * lib/publicOwnerLookup.ts) drops its entry too instead of serving a
+ * known-stale holder for its TTL. Other instances are not reached: they keep
+ * their entries until their own expiry. Keyed by a fixed name, so a module
+ * evaluated twice (dev hot reload) replaces its listener instead of adding one.
+ */
+export function onInscriptionOwnerInvalidated(key: string, fn: (inscriptionId: string) => void): void {
+  invalidationListeners.set(key, fn);
 }
 
 export interface OwnerAvailability {

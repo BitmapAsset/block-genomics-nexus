@@ -23,6 +23,8 @@ const HEIGHT = 840000;
 const OLD_OWNER = 'bc1pold0wner000000000000000000000000000000000000000000000000001';
 const BUYER = 'bc1pnewbuyer00000000000000000000000000000000000000000000000000002';
 const CANON = 'aa11bb22cc33dd44ee55ff6677889900aa11bb22cc33dd44ee55ff6677889900i0';
+// The server records the agreeing hosts beside every `chain: 'ok'` (owner-freshness.ts getOwnerAvailability).
+const TWO_SOURCES = ['esplora:mempool.space', 'esplora:blockstream.info'];
 
 const canonicalDeed: CanonicalDeed = {
   height: HEIGHT,
@@ -118,6 +120,7 @@ describe('DeedCard honest holder contract', () => {
         lastVerifiedOwner: BUYER,
         unavailableSince: null,
         quorumReason: 'agreed',
+        sources: TWO_SOURCES,
       }),
     );
     const html = renderCard(o);
@@ -134,7 +137,7 @@ describe('DeedCard honest holder contract', () => {
       { ownerAddress: OLD_OWNER, inscriptionId: CANON },
       canonicalDeed,
       () => ({ address: OLD_OWNER, pending: false, checkedAt: freshAt }),
-      () => ({ chain: 'ok', checkedAt: freshAt, lastVerifiedAt: freshAt, lastVerifiedOwner: OLD_OWNER, unavailableSince: null, quorumReason: 'agreed' }),
+      () => ({ chain: 'ok', checkedAt: freshAt, lastVerifiedAt: freshAt, lastVerifiedOwner: OLD_OWNER, unavailableSince: null, quorumReason: 'agreed', sources: TWO_SOURCES }),
     );
     const freshHtml = renderCard(fresh);
     expect(freshHtml).toContain('data-tone="ok"');
@@ -146,7 +149,7 @@ describe('DeedCard honest holder contract', () => {
       { ownerAddress: OLD_OWNER, inscriptionId: CANON },
       canonicalDeed,
       () => ({ address: OLD_OWNER, pending: false, checkedAt: staleAt }),
-      () => ({ chain: 'ok', checkedAt: staleAt, lastVerifiedAt: staleAt, lastVerifiedOwner: OLD_OWNER, unavailableSince: null, quorumReason: 'agreed' }),
+      () => ({ chain: 'ok', checkedAt: staleAt, lastVerifiedAt: staleAt, lastVerifiedOwner: OLD_OWNER, unavailableSince: null, quorumReason: 'agreed', sources: TWO_SOURCES }),
     );
     const staleHtml = renderCard(stale);
     expect(staleHtml).not.toContain('data-tone="ok"');

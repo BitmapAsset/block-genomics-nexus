@@ -119,6 +119,12 @@ export interface BlockOwnership {
    * unclaimed block (no lookup is started) or when the database was down.
    */
   deed?: DeedCheck;
+  /**
+   * `<txid>:<vout>:<offset>` of the output the two sources agreed holds the
+   * deed, from the same check as `onChainOwner`. Set only beside a shown
+   * holder; absent when unknown.
+   */
+  holderSatpoint?: string;
 }
 
 /** The deed rule's answer as the page used it. */
@@ -297,7 +303,12 @@ function stillResolving(deed: CanonicalDeed): boolean {
 export function resolveDeedOwnership(
   record: { ownerAddress: string | null; inscriptionId: string | null },
   deed: CanonicalDeed,
-  holderFor: (inscriptionId: string) => { address: string | null; pending: boolean; checkedAt?: string },
+  holderFor: (inscriptionId: string) => {
+    address: string | null;
+    pending: boolean;
+    checkedAt?: string;
+    satpoint?: string;
+  },
   availabilityFor: (inscriptionId: string) => {
     chain: DeedAvailability['chain'];
     checkedAt: string | null;
@@ -323,11 +334,12 @@ export function resolveDeedOwnership(
     const failedSince =
       held.address !== null &&
       checkFailed &&
-      (!held.checkedAt || !a.checkedAt || Date.parse(a.checkedAt) > Date.parse(held.checkedAt));
+      (!held.checkedAt || !a.checkedAt || Date.parse(a.checkedAt) >= Date.parse(held.checkedAt));
     const address = failedSince ? null : held.address;
     const pending = held.pending;
     // If a cached holder is newer than an older failure in availability, the
-    // failure has been superseded by the newer agreement.
+    // failure has been superseded by the newer agreement. The failed check's
+    // sources are not the agreement's, so none are carried.
     const supersededFailure = address !== null && checkFailed;
     return {
       ...base,
@@ -335,13 +347,13 @@ export function resolveDeedOwnership(
       inSync: address !== null && address === record.ownerAddress,
       indeterminate: address === null,
       checkPending: address === null && pending,
+      ...(address !== null && held.satpoint ? { holderSatpoint: held.satpoint } : {}),
       availability: supersededFailure
         ? {
             chain: 'ok',
             unavailableSince: null,
             lastVerifiedAt: a.lastVerifiedAt ?? held.checkedAt ?? null,
             ...(a.lastVerifiedOwner !== undefined ? { lastVerifiedOwner: a.lastVerifiedOwner } : {}),
-            ...(a.sources !== undefined ? { sources: a.sources } : {}),
           }
         : {
             chain: a.chain,
