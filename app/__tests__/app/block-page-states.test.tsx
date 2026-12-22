@@ -66,6 +66,13 @@ import { summaryFor, type PublicBlockEvent } from '@/lib/block-event-core';
 
 const HEIGHT = 720143;
 const NOW = Date.UTC(2026, 10, 2, 12, 0, 0);
+/** A two-host agreement 7 minutes old, as getOwnerAvailability reports it beside a canonical holder. */
+const AGREED_7M = {
+  chain: 'ok',
+  unavailableSince: null,
+  lastVerifiedAt: new Date(NOW - 7 * 60_000).toISOString(),
+  sources: ['esplora:mempool.space', 'esplora:blockstream.info'],
+};
 const ALICE = 'bc1pholderrecorded000000000000000000000000a1ce';
 const STORED = 'storedinscriptionforthistest0i0';
 const EMPTY_LAND = /Nothing built yet|Nothing built here yet/g;
@@ -277,6 +284,8 @@ describe('dark states', () => {
           inSync: true,
           indeterminate: false,
           checkPending: false,
+          // resolveDeedOwnership always sets availability beside a canonical holder; chain ok carries its two hosts.
+          availability: AGREED_7M,
           deed: { verdict: 'canonical', canonicalId: STORED, checkedAt: new Date(NOW - 7 * 60_000).toISOString(), unreachableSince: null },
         },
       }),
@@ -582,6 +591,7 @@ const verified = {
   inSync: true,
   indeterminate: false,
   checkPending: false,
+  availability: AGREED_7M,
   deed: { verdict: 'canonical', canonicalId: STORED, checkedAt: new Date(NOW - 7 * 60_000).toISOString(), unreachableSince: null },
 };
 const lastVerified = { chain: 'unavailable', unavailableSince: null, lastVerifiedAt: '2026-10-31T08:00:00.000Z' };

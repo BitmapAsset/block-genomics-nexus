@@ -60,6 +60,8 @@ function makeOwnership(
       lastVerifiedOwner: opts.lastVerifiedOwner ?? null,
       unavailableSince: opts.unavailableSince ?? null,
       ...(opts.quorumReason !== undefined ? { quorumReason: opts.quorumReason } : {}),
+      // The server records the agreeing hosts beside every `chain: 'ok'` (getOwnerAvailability).
+      ...(opts.chain === 'ok' ? { sources: ['esplora:mempool.space', 'esplora:blockstream.info'] } : {}),
     }),
   );
 }

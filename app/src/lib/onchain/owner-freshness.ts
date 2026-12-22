@@ -271,6 +271,27 @@ export function invalidateInscriptionOwner(inscriptionId: string): void {
   observations.delete(inscriptionId);
   const rec = chainRecords.get(inscriptionId);
   if (rec) rec.lastVerifiedOwner = null;
+  for (const fn of invalidationListeners.values()) {
+    try {
+      fn(inscriptionId);
+    } catch {
+      // A listener's failure must not stop the invalidation.
+    }
+  }
+}
+
+const invalidationListeners = new Map<string, (inscriptionId: string) => void>();
+
+/**
+ * Called on every `invalidateInscriptionOwner`, so a cache built on these
+ * observations in THIS server instance (the page render cache,
+ * lib/publicOwnerLookup.ts) drops its entry too instead of serving a
+ * known-stale holder for its TTL. Other instances are not reached: they keep
+ * their entries until their own expiry. Keyed by a fixed name, so a module
+ * evaluated twice (dev hot reload) replaces its listener instead of adding one.
+ */
+export function onInscriptionOwnerInvalidated(key: string, fn: (inscriptionId: string) => void): void {
+  invalidationListeners.set(key, fn);
 }
 
 export interface OwnerAvailability {
