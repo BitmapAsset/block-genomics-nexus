@@ -8,6 +8,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import prisma from '@/lib/prisma';
 import { NEXUS_BRAIN_WALLET, FLAG_THRESHOLD_SOFT, FLAG_THRESHOLD_HARD } from '@/lib/protocol';
 import { runOneShotScan, processExpiredAppeals, getBrainStatus } from '@/lib/brain';
@@ -196,6 +197,6 @@ export async function GET(req: Request) {
     });
   } catch (err) {
     console.error('[NexusBrain Cron]', err);
-    return NextResponse.json({ error: 'Brain cron failed' }, { status: 500 });
+    return error('Brain cron failed', 500, { cause: err });
   }
 }

@@ -9,7 +9,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { verifyWalletSignature } from '@/lib/api-helpers';
+import { error, verifyWalletSignature } from '@/lib/api-helpers';
 import { consumeChallenge } from '@/lib/challenges';
 import { verifyActionBinding, hashBody } from '@/lib/action-message';
 import { requireLiveBlockOwner, gateDenialResponse } from '@/lib/ownership-gate';
@@ -61,7 +61,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return NextResponse.json({ element: updated });
   } catch (err) {
     console.error('[GameElement PATCH]', err);
-    return NextResponse.json({ error: 'Failed to update' }, { status: 500 });
+    return error('Failed to update', 500, { cause: err });
   }
 }
 
@@ -105,6 +105,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error('[GameElement DELETE]', err);
-    return NextResponse.json({ error: 'Failed to delete' }, { status: 500 });
+    return error('Failed to delete', 500, { cause: err });
   }
 }

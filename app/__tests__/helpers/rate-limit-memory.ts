@@ -5,8 +5,9 @@
  * a new window starts at 1, a hit in the same window adds 1.
  *
  * Modes: `count` (default), `fail` (every hit rejects, as a database outage
- * would: the limiter then answers `{ allowed: true, count: 0 }`), and
- * `unlimited` (every hit is the first of its window).
+ * would: the limiter then allows a read bucket with `{ allowed: true, count: 0 }`
+ * and gives a sign-in bucket its in-memory fallback limit), and `unlimited`
+ * (every hit is the first of its window).
  *
  * `$queryRaw` is a plain function, not a `jest.fn`, so a suite's
  * `jest.restoreAllMocks()` cannot strip its implementation between cases.

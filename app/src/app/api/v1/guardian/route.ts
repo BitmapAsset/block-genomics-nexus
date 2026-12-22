@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import prisma from '@/lib/prisma';
 import { encryptApiKey } from '@/lib/key-encryption';
 import { generateGuardianBundle, GUARDIAN_PROTOCOL_VERSION } from '@/lib/guardian-templates';
@@ -121,7 +122,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ guardian: toOwnerGuardian(guardian as unknown as Record<string, unknown>) });
   } catch (err: unknown) {
     console.error('[Guardian POST]', err);
-    return NextResponse.json({ error: 'Failed to create/update guardian' }, { status: 500 });
+    return error('Failed to create/update guardian', 500, { cause: err });
   }
 }
 
@@ -148,6 +149,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ guardians: guardians.map(g => toPublicGuardian(g as unknown as Record<string, unknown>)) });
   } catch (err: unknown) {
     console.error('[Guardian GET]', err);
-    return NextResponse.json({ error: 'Failed to fetch guardians' }, { status: 500 });
+    return error('Failed to fetch guardians', 500, { cause: err });
   }
 }

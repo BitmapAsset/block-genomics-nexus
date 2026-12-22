@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { verifyWalletSignature } from '@/lib/api-helpers';
+import { error, verifyWalletSignature } from '@/lib/api-helpers';
 import { consumeChallenge } from '@/lib/challenges';
 import { verifyActionBinding, hashBody } from '@/lib/action-message';
 import { requireVerifiedBlock, gateDenialResponse, sessionTokenFromHeaders } from '@/lib/ownership-gate';
@@ -159,7 +159,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return NextResponse.json({ object: updated }, { headers: rl.headers });
   } catch (err) {
     console.error('[World PATCH]', err);
-    return NextResponse.json({ error: 'Failed to update object' }, { status: 500 });
+    return error('Failed to update object', 500, { cause: err });
   }
 }
 
@@ -191,6 +191,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     return NextResponse.json({ success: true }, { headers: rl.headers });
   } catch (err) {
     console.error('[World DELETE]', err);
-    return NextResponse.json({ error: 'Failed to delete object' }, { status: 500 });
+    return error('Failed to delete object', 500, { cause: err });
   }
 }

@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
     // 2. Outputs match the expected fee split (owner + protocol)
     // 3. The transaction was sent from the walletAddress
     // Blocked until verification is implemented to prevent fake transaction attacks.
-    return error('Transaction verification not yet implemented — delegation purchases are disabled', 503);
+    return error('Transaction verification not yet implemented — delegation purchases are disabled', 503, { expose: true });
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : 'Unknown error';
     return error(message, 500);

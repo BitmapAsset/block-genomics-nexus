@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { verifyWalletSignature } from '@/lib/api-helpers';
+import { error, verifyWalletSignature } from '@/lib/api-helpers';
 import { consumeChallenge } from '@/lib/challenges';
 import { verifyActionBinding, hashBody } from '@/lib/action-message';
 import { enforceRateLimit, WORLD_WRITE_LIMIT } from '@/lib/api-rate-limit';
@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ terrain });
   } catch (err) {
     console.error('[Terrain GET]', err);
-    return NextResponse.json({ error: 'Failed to fetch terrain' }, { status: 500 });
+    return error('Failed to fetch terrain', 500, { cause: err });
   }
 }
 
@@ -82,6 +82,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ terrain }, { headers: rl.headers });
   } catch (err) {
     console.error('[Terrain POST]', err);
-    return NextResponse.json({ error: 'Failed to update terrain' }, { status: 500 });
+    return error('Failed to update terrain', 500, { cause: err });
   }
 }

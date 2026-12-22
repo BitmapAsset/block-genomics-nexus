@@ -35,7 +35,15 @@ jest.mock('next/server', () => ({
 jest.mock('@/lib/prisma', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { createMemoryPrisma } = require('../helpers/memory-prisma');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { memoryRateLimiter } = require('../helpers/rate-limit-memory');
   const client = createMemoryPrisma();
+  // A healthy limiter store that never limits. Without a $queryRaw the durable
+  // limiter saw a store failure on every call, and session-start / session-verify
+  // now fall back to 10 per minute per key instead of allowing everything.
+  const limiter = memoryRateLimiter();
+  limiter.setMode('unlimited');
+  client.$queryRaw = limiter.$queryRaw;
   return { __esModule: true, default: client, prisma: client };
 });
 

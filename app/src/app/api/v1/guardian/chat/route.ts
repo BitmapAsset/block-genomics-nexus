@@ -1,5 +1,6 @@
 import { randomBytes } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { error } from '@/lib/api-helpers';
 import prisma from '@/lib/prisma';
 import { decryptApiKey } from '@/lib/key-encryption';
 import { callLLM, checkGuardianRateLimit } from '@/lib/llm-proxy';
@@ -298,7 +299,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ response: fallback, source: 'escalation', conversationId: convId });
   } catch (err: unknown) {
     console.error('[Guardian Chat]', err);
-    return NextResponse.json({ error: 'Chat failed' }, { status: 500 });
+    return error('Chat failed', 500, { cause: err });
   }
 }
 

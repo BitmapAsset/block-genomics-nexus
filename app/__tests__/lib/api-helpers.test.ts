@@ -13,15 +13,31 @@ jest.mock('@/lib/bip322-verify', () => ({
 // Mock next/server
 jest.mock('next/server', () => ({
   NextResponse: {
-    json: (body: unknown, init?: { status?: number }) => ({
+    json: (body: unknown, init?: { status?: number; headers?: Record<string, string> }) => ({
       body,
       status: init?.status ?? 200,
+      headers: init?.headers ?? {},
       json: async () => body,
     }),
   },
 }));
 
-import { success, error, sanitizeString, isValidBitcoinAddress, verifyWalletSignature } from '@/lib/api-helpers';
+import {
+  success,
+  error,
+  sanitizeString,
+  isValidBitcoinAddress,
+  verifyWalletSignature,
+  GENERIC_SERVER_ERROR,
+} from '@/lib/api-helpers';
+
+/** The mocked NextResponse.json result, typed for the error() cases. */
+type MockRes = {
+  body: { success: boolean; error: string; requestId?: string };
+  status: number;
+  headers: Record<string, string>;
+};
+const asRes = (r: unknown) => r as MockRes;
 
 // `process.env.NODE_ENV` is typed readonly, but these cases need to observe
 // real production behaviour rather than a stubbed flag.
@@ -66,20 +82,110 @@ describe('api-helpers', () => {
       expect(res.status).toBe(404);
     });
 
-    it('masks 500+ errors in production', () => {
-      const origEnv = process.env.NODE_ENV;
-      setNodeEnv('production');
-      const res = error('Database connection details leaked', 500) as any;
-      expect(res.body.error).toBe('Internal server error');
-      setNodeEnv(origEnv);
+    describe('5xx (M3: never a caught exception text)', () => {
+      let errSpy: jest.SpyInstance;
+      let warnSpy: jest.SpyInstance;
+      beforeEach(() => {
+        errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      });
+      afterEach(() => {
+        errSpy.mockRestore();
+        warnSpy.mockRestore();
+      });
+
+      it.each(['production', 'development', 'test'])(
+        'sends the generic message and a request id on a 500 (NODE_ENV=%s)',
+        (env) => {
+          const origEnv = process.env.NODE_ENV;
+          setNodeEnv(env);
+          try {
+            const res = asRes(error('connect ECONNREFUSED db.internal:5432', 500));
+            expect(res.status).toBe(500);
+            expect(res.body.success).toBe(false);
+            expect(res.body.error).toBe(GENERIC_SERVER_ERROR);
+            expect(JSON.stringify(res.body)).not.toContain('ECONNREFUSED');
+            expect(typeof res.body.requestId).toBe('string');
+            expect(String(res.body.requestId).length).toBeGreaterThanOrEqual(8);
+            expect(res.headers['X-Request-Id']).toBe(res.body.requestId);
+          } finally {
+            setNodeEnv(origEnv);
+          }
+        }
+      );
+
+      it('logs the real message under the same request id', () => {
+        const cause = new Error('relation "Secret" does not exist');
+        const res = asRes(error('relation "Secret" does not exist', 500, { cause }));
+        expect(errSpy).toHaveBeenCalledTimes(1);
+        const [tag, line] = errSpy.mock.calls[0];
+        expect(tag).toBe('[api-error]');
+        const entry = JSON.parse(line);
+        expect(entry).toMatchObject({
+          event: 'api_error',
+          requestId: res.body.requestId,
+          status: 500,
+          exposed: false,
+          message: 'relation "Secret" does not exist',
+        });
+        expect(entry.cause).toContain('relation "Secret" does not exist');
+      });
+
+      it('gives every failure its own request id', () => {
+        const a = asRes(error('x', 500));
+        const b = asRes(error('x', 500));
+        expect(a.body.requestId).not.toBe(b.body.requestId);
+      });
+
+      it('masks 502, 503 and 504 the same way', () => {
+        for (const status of [502, 503, 504]) {
+          const res = asRes(error('upstream said: token=abc', status));
+          expect(res.status).toBe(status);
+          expect(res.body.error).toBe(GENERIC_SERVER_ERROR);
+        }
+      });
+
+      // Round 2: error() runs inside a route's catch block, so its logging must not throw.
+      it.each([
+        ['a null-prototype object', () => Object.create(null)],
+        ['a throwing toString', () => ({ toString: () => { throw new Error('boom'); } })],
+        ['an Error with a non-string message', () => Object.assign(new Error('x'), { message: { toString: () => { throw new Error('boom'); } }, stack: undefined })],
+        ['a Proxy whose getters throw', () => new Proxy({}, { get: () => { throw new Error('trap'); }, getPrototypeOf: () => { throw new Error('trap'); } })],
+      ])('still answers the generic 500 when the cause is %s', (_label, make) => {
+        const res = asRes(error('db failed', 500, { cause: make() }));
+        expect(res.status).toBe(500);
+        expect(res.body.error).toBe(GENERIC_SERVER_ERROR);
+        expect(typeof res.body.requestId).toBe('string');
+        expect(errSpy).toHaveBeenCalledTimes(1);
+        expect(typeof JSON.parse(errSpy.mock.calls[0][1]).cause).toBe('string');
+      });
+
+      it('caps the logged cause and message at about 2,000 characters', () => {
+        const huge = 'Invalid `prisma.user.create()` invocation: ' + 'x'.repeat(10_000);
+        error(huge, 500, { cause: new Error(huge) });
+        const entry = JSON.parse(errSpy.mock.calls[0][1]);
+        expect(entry.cause.length).toBeLessThanOrEqual(2_050);
+        expect(entry.message.length).toBeLessThanOrEqual(2_050);
+        expect(entry.cause).toContain('chars]');
+      });
+
+      it('keeps a deliberate caller-facing 5xx message with expose, plus a request id', () => {
+        const msg = 'On-chain ownership could not be confirmed right now. Retry shortly.';
+        const res = asRes(error(msg, 503, { expose: true }));
+        expect(res.status).toBe(503);
+        expect(res.body).toEqual({ success: false, error: msg, requestId: res.body.requestId });
+        expect(typeof res.body.requestId).toBe('string');
+        expect(errSpy).not.toHaveBeenCalled();
+        expect(JSON.parse(warnSpy.mock.calls[0][1])).toMatchObject({ exposed: true, status: 503 });
+      });
     });
 
-    it('shows full error in development for 500+', () => {
-      const origEnv = process.env.NODE_ENV;
-      setNodeEnv('development');
-      const res = error('Database details', 500) as any;
-      expect(res.body.error).toBe('Database details');
-      setNodeEnv(origEnv);
+    it('leaves a 4xx body exactly as before (no request id, no log)', () => {
+      const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      const res = asRes(error('Block height must be a positive integer', 400));
+      expect(res.body).toEqual({ success: false, error: 'Block height must be a positive integer' });
+      expect(errSpy).not.toHaveBeenCalled();
+      errSpy.mockRestore();
     });
 
     it('does not mask 4xx errors in production', () => {

@@ -16,15 +16,23 @@
  * write volume ever shows up in DB metrics, moving `ApiRateLimit` to Redis is a
  * drop-in swap behind the `RateCounter` seam — no route changes.
  *
- * FAIL-OPEN, inherited from the durable limiter: a limiter outage admits the
- * request. These are public reads; the auth gates (challenge consume, BIP-322,
- * ownership) are elsewhere and fail CLOSED. Availability wins here, security
- * wins there.
+ * WHEN THE STORE FAILS, inherited from the durable limiter (rate-limit-db.ts): a
+ * public read bucket admits the request; a bucket in SENSITIVE_RATE_LIMIT_BUCKETS
+ * (wallet sign-in) gets a small per-instance in-memory limit and the usual 429.
+ * Never a 5xx. The auth gates (challenge consume, BIP-322, ownership) are
+ * elsewhere and fail CLOSED.
  */
 
 import crypto from 'crypto';
 import { NextResponse } from 'next/server';
-import { rateLimitDurable, clientIpFrom, type RateCounter, type RateLimitResult } from '@/lib/rate-limit-db';
+import {
+  rateLimitDurable,
+  clientIpFrom,
+  FALLBACK_WINDOW_MS,
+  type FallbackLimiter,
+  type RateCounter,
+  type RateLimitResult,
+} from '@/lib/rate-limit-db';
 import { sandboxKeyFromHeaders } from '@/lib/sandbox-tier';
 import { isLiveSandboxKey, type SandboxKeyLookup } from '@/lib/sandbox-keys';
 import { authenticateSession, sessionTokenFromHeaders, type SessionLookup } from '@/lib/verified-sessions';
@@ -93,6 +101,8 @@ export interface RateLimitOptions extends IdentityOptions {
   limit?: number;
   windowMs?: number;
   counter?: RateCounter;
+  /** Override the store-failure fallback limiter (tests). */
+  fallback?: FallbackLimiter;
 }
 
 export interface IdentityOptions {
@@ -201,16 +211,19 @@ export async function enforceRateLimit(
   const result = await rateLimitDurable(`${opts.bucket}:${await rateLimitIdentity(req, opts)}`, limit, windowMs, {
     now: opts.now,
     counter: opts.counter,
+    fallback: opts.fallback,
   });
 
   const headers = rateLimitHeaders(result);
 
   if (!result.allowed) {
+    // Name the limit that decided: the durable one, or the store-failure fallback.
+    const shownWindowMs = result.degraded === 'fallback' ? FALLBACK_WINDOW_MS : windowMs;
     return {
       response: NextResponse.json(
         {
           success: false,
-          error: `Rate limit exceeded — ${limit} requests per ${Math.round(windowMs / 1000)}s. Retry in ${result.retryAfterSec}s.`,
+          error: `Rate limit exceeded — ${result.limit} requests per ${Math.round(shownWindowMs / 1000)}s. Retry in ${result.retryAfterSec}s.`,
           code: 'rate_limited',
         },
         {
